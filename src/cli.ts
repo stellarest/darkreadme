@@ -16,7 +16,10 @@ import { formatChanges, formatJson, formatText } from './report.js';
 import { execute, settingsOf, type Execution, type Mode } from './write/index.js';
 import { ManifestError } from './write/manifest.js';
 
-const HELP = `darkreadme [paths...]     dry run: report what --write would do, change nothing
+const HELP = `Usage: darkreadme [options] [paths...]
+
+Dark-mode versions of your README images, in one command. Without --write or
+--check this is a dry run: it reports what --write would do and changes nothing.
 
   paths                   Markdown files, directories or globs (default: README.md)
   --write                 generate dark variants and rewrite the Markdown
@@ -32,9 +35,21 @@ const HELP = `darkreadme [paths...]     dry run: report what --write would do, c
   --json                  machine-readable report
   -h, --help              show this help
   -v, --version           show the version
+
+Skip one image: put <!-- darkreadme-ignore --> on its line or the line before.
+
+Exit codes: 0 success; 1 --check found something out of date, no Markdown file
+was found, or a file could not be written; 2 invalid arguments or an unreadable
+.darkreadme.json.
 `;
 
 export const DEFAULT_PREVIEW_FILE = 'darkreadme-preview.html';
+
+/** Report a usage error: the message and a pointer to --help, exit code 2. */
+function usageError(io: CliIo, message: string): number {
+  io.stderr(`darkreadme: ${message}\nRun "darkreadme --help" for usage.\n`);
+  return 2;
+}
 
 export interface CliIo {
   cwd: string;
@@ -98,8 +113,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       },
     });
   } catch (error) {
-    io.stderr(`darkreadme: ${(error as Error).message}\n\n${HELP}`);
-    return 2;
+    return usageError(io, (error as Error).message);
   }
   const { values, positionals } = parsed;
   if (values.help) {
@@ -111,12 +125,10 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     return 0;
   }
   if (values.write && values.check) {
-    io.stderr('darkreadme: --write and --check exclude each other.\n');
-    return 2;
+    return usageError(io, '--write and --check exclude each other.');
   }
   if (values.check && values.refresh) {
-    io.stderr('darkreadme: --refresh regenerates variants; it has no meaning with --check.\n');
-    return 2;
+    return usageError(io, '--refresh regenerates variants; it has no meaning with --check.');
   }
   const mode: Mode = values.write ? 'write' : values.check ? 'check' : 'dry-run';
 
@@ -129,10 +141,10 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     if (value === undefined) continue;
     const color = parseOpaqueColor(value);
     if (!color) {
-      io.stderr(
-        `darkreadme: --${name} must be an opaque CSS color such as #0d1117, got "${value}".\n`,
+      return usageError(
+        io,
+        `--${name} must be an opaque CSS color such as #0d1117, got "${value}".`,
       );
-      return 2;
     }
     colors[name] = color;
   }

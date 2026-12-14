@@ -285,6 +285,12 @@ describe('cli', () => {
       expect(err).toMatch(/exclude each other|no meaning/);
     }
     expect((await invoke(['--write', '--bg', 'nope'])).code).toBe(2);
+    const missing = await invoke(['--include']);
+    expect(missing.code).toBe(2);
+    expect(missing.err).toMatch(
+      /^darkreadme: .*--include.*\nRun "darkreadme --help" for usage\.\n$/,
+    );
+    expect(missing.out).toBe('');
     expect(snapshot(repo)).toEqual(before);
   });
 
@@ -295,7 +301,12 @@ describe('cli', () => {
   });
 
   it('prints help and version', async () => {
-    expect((await invoke(['--help'])).out).toContain('--include <glob>');
+    const help = await invoke(['--help']);
+    expect(help.code).toBe(0);
+    expect(help.out).toMatch(/^Usage: darkreadme /);
+    expect(help.out).toContain('--include <glob>');
+    expect(help.out).toContain('<!-- darkreadme-ignore -->');
+    expect(help.out).toMatch(/Exit codes: 0 success; 1 .*; 2 invalid arguments/s);
     expect((await invoke(['--version'])).out).toMatch(/^\d+\.\d+\.\d+\n$/);
   });
 });
