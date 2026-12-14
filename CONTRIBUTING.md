@@ -90,4 +90,4 @@ authors: `corpus/` is git-ignored and must never be committed.
    `CHANGELOG.md` entry.
 2. `npm test`, `npm run lint`, `npm run typecheck`, `npm pack --dry-run`.
 3. Publish to npm, then tag the release (`v0.1.0`) so that the action can be
-   used as `OWNER/darkreadme@v0.1.0`.
+   used as `stellarest/darkreadme@v0.1.0`.

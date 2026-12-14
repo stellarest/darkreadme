@@ -223,7 +223,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: OWNER/darkreadme@v0.1.0
+      - uses: stellarest/darkreadme@v0.1.0
         with:
           mode: check
 ```
@@ -248,7 +248,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: OWNER/darkreadme@v0.1.0
+      - uses: stellarest/darkreadme@v0.1.0
         with:
           mode: write
       - uses: peter-evans/create-pull-request@v7
@@ -337,7 +337,7 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
 - **Markdown only.** MDX and documentation-site syntax are not supported.
 
 If darkreadme makes an image worse, that is the most important kind of bug.
-Please [report it](https://github.com/OWNER/darkreadme/issues/new?template=bad-conversion.yml)
+Please [report it](https://github.com/stellarest/darkreadme/issues/new?template=bad-conversion.yml)
 with the original image.
 
 ## FAQ
@@ -375,6 +375,12 @@ colors count as stale.
 Bug reports with the original image are the most useful contribution: a bad
 conversion, or an image that should have been converted and was not. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
+
+## Credits
+
+darkreadme is made and maintained by
+[YOMIFISH STUDIO](https://yomifish-studio.com). It was built together with
+Claude, the AI model made by Anthropic.
 
 ## License
 

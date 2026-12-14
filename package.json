@@ -17,6 +17,14 @@
   ],
   "license": "MIT",
   "author": "YOMIFISH STUDIO",
+  "homepage": "https://github.com/stellarest/darkreadme#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stellarest/darkreadme.git"
+  },
+  "bugs": {
+    "url": "https://github.com/stellarest/darkreadme/issues"
+  },
   "type": "module",
   "bin": {
     "darkreadme": "dist/cli.js"
