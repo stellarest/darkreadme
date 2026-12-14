@@ -211,7 +211,7 @@ describe('cli', () => {
     expect(out).toMatch(
       /^convert\s+light-background\s+1\.00\s+docs\/flowchart\.png\s+\(2 references\)$/m,
     );
-    expect(out).toMatch(/^skip\s+photo\s+0\.\d\d\s+docs\/photo\.jpg$/m);
+    expect(out).toMatch(/^skip\s+photo\s+[01]\.\d\d\s+docs\/photo\.jpg$/m);
     expect(out).toMatch(
       /^skip\s+adopted\s+1\.00\s+docs\/chart\.png\s+\(.*uses docs\/chart-dark\.png\)$/m,
     );
@@ -267,7 +267,7 @@ describe('cli', () => {
 
   it('applies --include and --exclude', async () => {
     const { out } = await invoke(['--include', '*.jpg', '--exclude', 'docs/logo.png']);
-    expect(out).toMatch(/^convert\s+forced\s+0\.\d\d\s+docs\/photo\.jpg/m);
+    expect(out).toMatch(/^convert\s+forced\s+[01]\.\d\d\s+docs\/photo\.jpg/m);
     expect(out).toMatch(/^skip\s+excluded\s+1\.00\s+docs\/logo\.png/m);
   });
 

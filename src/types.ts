@@ -75,4 +75,47 @@ export interface ImageMetrics {
   photoTiles: number;
   /** photoTiles / tiles. */
   photoTileShare: number;
+  /**
+   * What the region analysis of the selective raster engine found. Present
+   * for raster images; SVGs are classified without it.
+   */
+  regions?: RegionMetrics;
+}
+
+/** Results of the region analysis (SPEC 4.3). Shares are of the visible pixels. */
+export interface RegionMetrics {
+  /** Pixels in kept regions: output identical to input. */
+  keptShare: number;
+  /** ...of which in vivid light fills and what they enclose. */
+  keptVividShare: number;
+  /** ...of which in picture-like regions. */
+  keptPictureShare: number;
+  /** Picture-like regions found. */
+  pictures: number;
+  /** Pixels of pictures that do not separate cleanly from the ground. */
+  uncleanPictureShare: number;
+  /** Light ground outside kept regions: paper and pastel panels. */
+  paperShare: number;
+  /** Pixels outside kept regions too dark to read on the dark page. */
+  inkShare: number;
+  /** ...of which in lines and text strokes. */
+  inkThinShare: number;
+  /** ...of which in solid objects that also hold kept content (outlines, shadows). */
+  inkEntangledShare: number;
+  /** ...of which standing alone, away from every kept region. */
+  inkStandaloneShare: number;
+  /** Pixels treated as shadow. */
+  shadowShare: number;
+  /** Small separate pieces of ink outside kept regions: glyphs, mostly. */
+  inkPieces: number;
+  /**
+   * Of the visible pixels right next to the transparent canvas: share that is
+   * light ground. High for panels lying directly on the canvas, low for light
+   * areas inside a dark outline.
+   */
+  canvasRimLightShare: number;
+  /** Photographic tiles that lie mostly outside the kept regions. */
+  photoTilesOutside: number;
+  /** Neighboring pixel pairs outside kept regions that are (nearly) equal. */
+  flatShare: number;
 }

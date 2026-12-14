@@ -4,9 +4,11 @@
  */
 
 import sharp from 'sharp';
+import { createBaseMapping } from '../color/base.js';
 import { createDarkTransform } from '../color/transform.js';
 import { decodeRgba } from '../raster/pixels.js';
 import { probeRaster } from '../raster/probe.js';
+import { analyzeRegions } from '../raster/regions.js';
 import { RASTER_OUTPUT_FORMATS } from '../raster/transform.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg, transformSvg } from '../svg/transform.js';
@@ -57,12 +59,19 @@ async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
     if (error instanceof SvgParseError) return unsupported('unreadable: malformed SVG', base);
     throw error;
   }
-  if (analysis.themed) {
+  // `light-dark()` and the `color-scheme` property are the other ways an SVG
+  // follows the theme on its own.
+  const text = input.toString('utf8');
+  if (
+    analysis.themed ||
+    /light-dark\(/i.test(text) ||
+    /(?<!prefers-)color-scheme\s*:/i.test(text)
+  ) {
     return {
       decision: 'skip',
       reason: 'already-themed',
       confidence: 1,
-      detail: 'SVG has a prefers-color-scheme media query',
+      detail: 'SVG adapts to the color scheme itself',
       ...base,
     };
   }
@@ -100,5 +109,8 @@ export async function classifyImage(input: Buffer): Promise<ClassifiedImage> {
   } catch {
     return unsupported('unreadable', base);
   }
-  return { ...decide(measure(image)), ...base };
+  // Rasters go through the selective engine: its region analysis says what
+  // would be kept and whether every picture separates cleanly.
+  const plan = analyzeRegions(image, createBaseMapping());
+  return { ...decide(measure(image, plan)), ...base };
 }

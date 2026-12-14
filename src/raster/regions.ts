@@ -77,6 +77,8 @@ export const REGION = {
   standaloneDistance: 8,
   /** Share of a picture's outline with no clear step to the ground around it. */
   pictureSoftRim: 0.35,
+  /** Smallest piece of ink that counts as a glyph. */
+  pieceArea: 4,
   /** Width of the band around a kept region whose pixels are unmixed. */
   fringe: 2,
 } as const;
@@ -108,6 +110,15 @@ export interface RegionStats {
   keptDim: number;
   /** Pixels treated as shadow. */
   shadow: number;
+  /**
+   * Small separate pieces of ink outside kept regions: glyphs, mostly. Many
+   * of them mean text, which a logo mark or a mascot does not have.
+   */
+  inkPieces: number;
+  /** Visible pixels right next to the transparent canvas... */
+  canvasRim: number;
+  /** ...of which light ground: a panel lying directly on the canvas. */
+  canvasRimLight: number;
 }
 
 export interface RegionPlan {
@@ -849,10 +860,24 @@ export function analyzeRegions(
     inkStandalone: 0,
     keptDim: 0,
     shadow: 0,
+    inkPieces: 0,
+    canvasRim: 0,
+    canvasRimLight: 0,
   };
+  const inkMask = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     if (!visible[i]) continue;
     const k = kind[i] as number;
+    const x = i % width;
+    if (
+      (x > 0 && !visible[i - 1]) ||
+      (x + 1 < width && !visible[i + 1]) ||
+      (i >= width && !visible[i - width]) ||
+      (i + width < n && !visible[i + width])
+    ) {
+      stats.canvasRim++;
+      if (!k && !solidMask[i]) stats.canvasRimLight++;
+    }
     if (k) {
       stats.kept++;
       if (k === 1) stats.keptVivid++;
@@ -866,11 +891,20 @@ export function analyzeRegions(
     }
     if (!dim[i]) continue;
     stats.ink++;
+    inkMask[i] = 1;
     const l = objects.labels[i] as number;
     const entangled = l !== 0 && (oKept[l] as number) >= (objects.areas[l] as number) * 0.1;
     if (!l) stats.inkThin++;
     else if (entangled) stats.inkEntangled++;
     if (!entangled && (away[i] as number) > REGION.standaloneDistance) stats.inkStandalone++;
+  }
+  {
+    const pieces = labelComponents(inkMask, width, height, 8);
+    const largest = Math.max(REGION.pieceArea, n / 2000);
+    for (let l = 1; l <= pieces.count; l++) {
+      const area = pieces.areas[l] as number;
+      if (area >= REGION.pieceArea && area <= largest) stats.inkPieces++;
+    }
   }
   void options;
 

@@ -44,6 +44,24 @@ export const THRESHOLDS = {
   lightBody: 0.4,
   /** Opaque content: minimum share of dark pixels for an already-dark image. */
   darkBody: 0.5,
+  /** Share of picture pixels from which the image is mostly a picture. */
+  pictureMajority: 0.5,
+  /** Picture pixels that do not separate cleanly, from which nothing is converted. */
+  uncleanPicture: 0.005,
+  /** A mostly-picture image is still a figure when it has this much paper... */
+  figurePaper: 0.1,
+  /** ...and this much ink (captions, labels) around its pictures. */
+  figureInk: 0.002,
+  /**
+   * Floating content: share of ink standing alone on the canvas (away from
+   * every kept region) from which the image needs a dark variant.
+   */
+  standaloneInk: 0.005,
+  /**
+   * Floating content with light areas: small separate pieces of ink (glyphs)
+   * from which it is a diagram with text, not a mark or a mascot.
+   */
+  textPieces: 60,
 } as const;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -75,29 +93,76 @@ export function decide(m: ImageMetrics): Classification {
   if (m.visibleShare < 0.002) return skip('uncertain', 0.5, 'nothing visible');
 
   // 1. Photographic content, whole or embedded.
-  if (m.photoTileShare >= THRESHOLDS.photo) {
-    return skip('photo', 0.6 + 0.4 * ramp(m.photoTileShare, THRESHOLDS.photo, 0.8));
+  // The selective raster engine keeps pictures as they are, so what counts is
+  // the photographic content it would NOT keep (`loose`), and whether every
+  // picture it found separates cleanly. Without region metrics (SVG) every
+  // photographic tile is loose.
+  const r = m.regions;
+  const looseTiles = r ? r.photoTilesOutside : m.photoTiles;
+  const looseShare = m.tiles > 0 ? looseTiles / m.tiles : 0;
+  const loose = looseTiles >= THRESHOLDS.mixedTiles && looseShare >= THRESHOLDS.mixedShare;
+  const unclean = r !== undefined && r.uncleanPictureShare >= THRESHOLDS.uncleanPicture;
+  const pictureShare = Math.max(m.photoTileShare, r ? r.keptPictureShare : 0);
+  // A figure: pictures on paper with captions. Everything else that is mostly
+  // picture is a photo, kept regions or not.
+  const figure =
+    r !== undefined &&
+    !loose &&
+    !unclean &&
+    r.paperShare >= THRESHOLDS.figurePaper &&
+    r.inkShare >= THRESHOLDS.figureInk;
+  if (
+    !figure &&
+    (m.photoTileShare >= THRESHOLDS.photo ||
+      (r !== undefined && r.keptPictureShare >= THRESHOLDS.pictureMajority))
+  ) {
+    return skip('photo', 0.6 + 0.4 * ramp(pictureShare, THRESHOLDS.photo, 0.8));
   }
-  if (m.photoTiles >= THRESHOLDS.mixedTiles && m.photoTileShare >= THRESHOLDS.mixedShare) {
+  if (loose) {
     return skip(
       'mixed-content',
-      0.6 + 0.4 * ramp(m.photoTileShare, THRESHOLDS.mixedShare, 0.15),
-      `${m.photoTiles} of ${m.tiles} tiles look photographic`,
+      0.6 + 0.4 * ramp(looseShare, THRESHOLDS.mixedShare, 0.15),
+      r
+        ? `${looseTiles} of ${m.tiles} tiles look photographic outside the kept regions`
+        : `${looseTiles} of ${m.tiles} tiles look photographic`,
     );
   }
-  // A few photographic tiles are not enough to call it mixed, but they lower
-  // the confidence of any conversion.
-  const clean = 1 - ramp(m.photoTileShare, 0, THRESHOLDS.mixedShare) * 0.5;
+  if (unclean) {
+    return skip(
+      'mixed-content',
+      0.6 + 0.4 * ramp(r.uncleanPictureShare, THRESHOLDS.uncleanPicture, 0.05),
+      'a picture region does not separate cleanly from its surroundings',
+    );
+  }
+  // A few loose photographic tiles are not enough to call it mixed, but they
+  // lower the confidence of any conversion.
+  const clean = 1 - ramp(looseShare, 0, THRESHOLDS.mixedShare) * 0.5;
   // Graphics are flat; a body full of texture is not something to invert.
-  const flat = ramp(m.flatShare, 0.4, 0.7);
+  const flat = ramp(r ? r.flatShare : m.flatShare, 0.4, 0.7);
 
   // 2. Content floating on a transparent canvas: the page shows around it.
   if (m.borderTransparentShare >= THRESHOLDS.floating) {
+    // Light content outside the kept regions would turn dark with the paper:
+    // fine for a panel, wrong for the white body of a mascot.
+    const restLight = r && r.keptShare < 1 ? r.paperShare / (1 - r.keptShare) : 0;
+    if (r) {
+      // Raster: vivid marks, colored boxes and pictures are kept as they are,
+      // so they may coexist with the dark content. What matters is dark
+      // content standing on the canvas itself: text, connectors, a wordmark.
+      if (r.inkStandaloneShare >= THRESHOLDS.standaloneInk && restLight <= 0.1) {
+        const strength = Math.min(
+          ramp(r.inkStandaloneShare, THRESHOLDS.standaloneInk, 4 * THRESHOLDS.standaloneInk),
+          1 - ramp(restLight, 0, 0.1),
+        );
+        return convert('dark-on-transparent', (0.5 + 0.5 * strength) * clean);
+      }
+    }
     // Mostly dark content vanishes on a dark page. A flat logo with only a
     // few colors qualifies with less dark in it (colored mark + black
     // wordmark); anything with more colors needs a clear dark majority.
     const fewColors = m.top8Share >= THRESHOLDS.logoPalette;
     if (
+      !r &&
       m.lightShare <= 0.1 &&
       m.dimShare >= (fewColors ? THRESHOLDS.dimConvertLogo : THRESHOLDS.dimConvert)
     ) {
@@ -122,11 +187,36 @@ export function decide(m: ImageMetrics): Classification {
         'light panel on a transparent canvas',
       );
     }
-    if (m.dimShare <= THRESHOLDS.dimNeutral) {
-      const confidence = 0.6 + 0.4 * (1 - ramp(m.dimShare, 0, THRESHOLDS.dimNeutral));
-      return m.lightShare >= 0.5
-        ? skip('already-dark', confidence, 'light content on a transparent canvas')
-        : skip('theme-neutral', confidence);
+    if (r) {
+      // Light areas too: panels of a diagram, or the body of a mascot. Text
+      // tells them apart: a diagram is full of glyphs, a mark has next to none.
+      if (
+        r.inkStandaloneShare >= THRESHOLDS.standaloneInk &&
+        r.inkPieces >= THRESHOLDS.textPieces
+      ) {
+        const strength = Math.min(
+          ramp(r.inkStandaloneShare, THRESHOLDS.standaloneInk, 4 * THRESHOLDS.standaloneInk),
+          ramp(r.inkPieces, THRESHOLDS.textPieces, 2.5 * THRESHOLDS.textPieces),
+          flat,
+        );
+        return convert(
+          'light-background',
+          (0.5 + 0.4 * strength) * clean,
+          'light panels and text on a transparent canvas',
+        );
+      }
+    }
+    // Nothing (left) that vanishes on a dark page. Light content on a
+    // transparent canvas is theme-neutral too: `already-dark` is for images
+    // whose own background is dark.
+    const dimLeft = r ? r.inkShare : m.dimShare;
+    const standsAlone = r !== undefined && r.inkStandaloneShare >= THRESHOLDS.standaloneInk;
+    if (dimLeft <= THRESHOLDS.dimNeutral && !standsAlone) {
+      return skip(
+        'theme-neutral',
+        0.6 + 0.4 * (1 - ramp(dimLeft, 0, THRESHOLDS.dimNeutral)),
+        m.lightShare >= 0.5 ? 'light content on a transparent canvas' : undefined,
+      );
     }
     return skip('uncertain', 0.5, 'transparent image with both dark and light or mid-tone content');
   }
@@ -143,10 +233,15 @@ export function decide(m: ImageMetrics): Classification {
           ),
     );
   }
-  if (m.borderLightShare >= THRESHOLDS.border && m.lightShare >= THRESHOLDS.lightBody) {
+  // With pictures kept, the body is what lies around them.
+  const body =
+    r && r.keptPictureShare > 0 && r.keptPictureShare < 1
+      ? Math.max(m.lightShare, r.paperShare / (1 - r.keptPictureShare))
+      : m.lightShare;
+  if (m.borderLightShare >= THRESHOLDS.border && body >= THRESHOLDS.lightBody) {
     const strength = Math.min(
       ramp(m.borderLightShare, THRESHOLDS.border, 0.95),
-      ramp(m.lightShare, THRESHOLDS.lightBody, 0.7),
+      ramp(body, THRESHOLDS.lightBody, 0.7),
       flat,
     );
     return convert('light-background', (0.5 + 0.5 * strength) * clean);

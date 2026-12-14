@@ -5,6 +5,7 @@
 
 import { srgb8ToOklab } from '../color/oklab.js';
 import type { RgbaImage } from '../raster/pixels.js';
+import type { RegionPlan } from '../raster/regions.js';
 import type { ImageMetrics } from '../types.js';
 
 const TILE = 32;
@@ -12,6 +13,8 @@ const TILE = 32;
 const FLAT_MAX = 3;
 /** Max channel difference from which two neighbors form a hard edge. */
 const SHARP_MIN = 40;
+/** Smallest channel from which a pixel is light ground (as in the region analysis). */
+const LIGHT_MIN = 180;
 
 export const LIGHT_L = 0.85;
 export const DARK_L = 0.35;
@@ -52,8 +55,16 @@ export function isPhotoTile(soft: number, sharp: number, nearMode: number): bool
   return soft >= 0.45 && (sharp < 0.02 || nearMode < 0.5);
 }
 
-export function measure(image: RgbaImage): ImageMetrics {
+/**
+ * Measure an image. With the region plan of the selective engine, the result
+ * also says how the photographic tiles relate to the kept regions.
+ */
+export function measure(image: RgbaImage, plan?: RegionPlan): ImageMetrics {
   const { data, width, height } = image;
+  const keep = plan?.keep;
+  let restFlat = 0;
+  let restPairs = 0;
+  let photoTilesOutside = 0;
   const [L, C] = binTables();
   const hist = new Uint32Array(32768);
   let visible = 0;
@@ -77,6 +88,9 @@ export function measure(image: RgbaImage): ImageMetrics {
       let tSoft = 0;
       let tSharp = 0;
       let tDim = 0;
+      let tKept = 0;
+      /** Content (not light ground) outside the kept regions. */
+      let tLoose = 0;
       for (let y = ty; y < y1; y++) {
         let i = (y * width + tx) * 4;
         for (let x = tx; x < x1; x++, i += 4) {
@@ -85,6 +99,9 @@ export function measure(image: RgbaImage): ImageMetrics {
           const g = data[i + 1] as number;
           const b = data[i + 2] as number;
           tVisible++;
+          const kept = keep !== undefined && keep[i >> 2] === 1;
+          if (kept) tKept++;
+          else if (r < LIGHT_MIN || g < LIGHT_MIN || b < LIGHT_MIN) tLoose++;
           const bin5 = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
           hist[bin5]!++;
           if ((L[bin5] as number) <= DIM_L) tDim++;
@@ -110,6 +127,10 @@ export function measure(image: RgbaImage): ImageMetrics {
             if (d <= FLAT_MAX) tFlat++;
             else if (d >= SHARP_MIN) tSharp++;
             else tSoft++;
+            if (!kept) {
+              restPairs++;
+              if (d <= FLAT_MAX) restFlat++;
+            }
           }
         }
       }
@@ -169,7 +190,12 @@ export function measure(image: RgbaImage): ImageMetrics {
                 near++;
             }
           }
-          if (isPhotoTile(tSoft / tPairs, tSharp / tPairs, near / tVisible)) photoTiles++;
+          if (isPhotoTile(tSoft / tPairs, tSharp / tPairs, near / tVisible)) {
+            photoTiles++;
+            // The tile's content is mostly outside the kept regions: paper
+            // around a kept picture does not make its tile loose.
+            if (tLoose > tKept) photoTilesOutside++;
+          }
         }
       }
       for (const bin of touched) tileHist[bin] = 0;
@@ -236,7 +262,29 @@ export function measure(image: RgbaImage): ImageMetrics {
 
   const pairs = flat + soft + sharp;
   const share = (n: number, total: number) => (total > 0 ? n / total : 0);
+  const s = plan?.stats;
   return {
+    ...(s
+      ? {
+          regions: {
+            keptShare: share(s.kept, s.visible),
+            keptVividShare: share(s.keptVivid, s.visible),
+            keptPictureShare: share(s.keptPicture, s.visible),
+            pictures: s.pictures,
+            uncleanPictureShare: share(s.uncleanPicture, s.visible),
+            paperShare: share(s.paper, s.visible),
+            inkShare: share(s.ink, s.visible),
+            inkThinShare: share(s.inkThin, s.visible),
+            inkEntangledShare: share(s.inkEntangled, s.visible),
+            inkStandaloneShare: share(s.inkStandalone, s.visible),
+            shadowShare: share(s.shadow, s.visible),
+            inkPieces: s.inkPieces,
+            canvasRimLightShare: share(s.canvasRimLight, s.canvasRim),
+            photoTilesOutside,
+            flatShare: share(restFlat, restPairs),
+          },
+        }
+      : {}),
     width,
     height,
     visibleShare: share(visible, width * height),

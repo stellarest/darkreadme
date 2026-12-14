@@ -30,4 +30,4 @@ export { run, collectMarkdownFiles } from './run.js';
 export type { Report, ImageReport, ReferenceReport, RunOptions } from './run.js';
 export { formatText, formatJson } from './report.js';
 export { renderPreview } from './preview.js';
-export type { Classification, Decision, ImageMetrics, ReasonCode } from './types.js';
+export type { Classification, Decision, ImageMetrics, ReasonCode, RegionMetrics } from './types.js';

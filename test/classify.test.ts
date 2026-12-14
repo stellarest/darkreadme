@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIDENCE_THRESHOLD, decide } from '../src/classify/decide.js';
 import { classifyImage } from '../src/classify/index.js';
 import { isPhotoTile, measure } from '../src/classify/metrics.js';
-import type { ImageMetrics } from '../src/types.js';
+import type { ImageMetrics, RegionMetrics } from '../src/types.js';
 import { fixture, FIXTURES } from './helpers.js';
 
 const expected = JSON.parse(readFileSync(join(FIXTURES, 'expected.json'), 'utf8')) as Record<
@@ -76,6 +76,24 @@ describe('classifyImage on bad input', () => {
       reason: 'unsupported',
       detail: 'tiny',
     });
+  });
+
+  it('treats an SVG that follows the color scheme by itself as already themed', async () => {
+    const svg = (style: string) =>
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><style>${style}</style><rect class="a" width="64" height="64"/></svg>`,
+      );
+    for (const style of [
+      '.a { fill: light-dark(#000, #fff) }',
+      ':root { color-scheme: light dark } .a { fill: CanvasText }',
+      '@media (prefers-color-scheme: dark) { .a { fill: #fff } }',
+    ]) {
+      expect(await classifyImage(svg(style))).toMatchObject({
+        decision: 'skip',
+        reason: 'already-themed',
+      });
+    }
+    expect((await classifyImage(svg('.a { fill: #000 }'))).reason).not.toBe('already-themed');
   });
 
   it('detects SVG by content even with an XML prolog', async () => {
@@ -236,9 +254,11 @@ describe('decide', () => {
       decision: 'skip',
       reason: 'theme-neutral',
     });
+    // light content on a transparent canvas reads on both pages; `already-dark`
+    // is for images whose own background is dark
     expect(with_({ ...floating, dimShare: 0, darkShare: 0, lightShare: 0.9 })).toMatchObject({
       decision: 'skip',
-      reason: 'already-dark',
+      reason: 'theme-neutral',
     });
     // dark outlines plus light areas: could be a mascot or a sticker, do not guess
     expect(with_({ ...floating, dimShare: 0.5, darkShare: 0.5, lightShare: 0.4 })).toMatchObject({
@@ -257,6 +277,145 @@ describe('decide', () => {
     expect(with_({ ...floating, dimShare: 0.3, darkShare: 0.3, top8Share: 0.5 })).toMatchObject({
       decision: 'skip',
       reason: 'uncertain',
+    });
+  });
+
+  describe('with the region analysis of the selective engine', () => {
+    const regions: RegionMetrics = {
+      keptShare: 0,
+      keptVividShare: 0,
+      keptPictureShare: 0,
+      pictures: 0,
+      uncleanPictureShare: 0,
+      paperShare: 0.9,
+      inkShare: 0.05,
+      inkThinShare: 0.04,
+      inkEntangledShare: 0,
+      inkStandaloneShare: 0.05,
+      shadowShare: 0,
+      inkPieces: 200,
+      canvasRimLightShare: 0,
+      photoTilesOutside: 0,
+      flatShare: 0.95,
+    };
+    const photoTiles = { photoTiles: 90, photoTileShare: 0.2 };
+    const pictures = { keptShare: 0.2, keptPictureShare: 0.2, pictures: 1, paperShare: 0.75 };
+    const withRegions = (patch: Partial<ImageMetrics>, r: Partial<RegionMetrics> = {}) =>
+      decide({ ...base, ...patch, regions: { ...regions, ...r } });
+
+    it('converts when every picture is kept and separates cleanly', () => {
+      expect(withRegions(photoTiles, pictures)).toMatchObject({
+        decision: 'convert',
+        reason: 'light-background',
+      });
+    });
+
+    it('skips when a picture does not separate cleanly', () => {
+      const got = withRegions(photoTiles, { ...pictures, uncleanPictureShare: 0.02 });
+      expect(got).toMatchObject({ decision: 'skip', reason: 'mixed-content' });
+      expect(got.detail).toContain('does not separate cleanly');
+    });
+
+    it('skips when photographic content lies outside the kept regions', () => {
+      const got = withRegions(photoTiles, { ...pictures, photoTilesOutside: 30 });
+      expect(got).toMatchObject({ decision: 'skip', reason: 'mixed-content' });
+      expect(got.detail).toContain('outside the kept regions');
+    });
+
+    it('calls an image that is mostly picture a photo, unless it is a figure on paper', () => {
+      const mostly = { keptShare: 0.8, keptPictureShare: 0.8, pictures: 2 };
+      const tiles = { photoTiles: 360, photoTileShare: 0.8, lightShare: 0.18 };
+      // Two photos side by side with a caption on white paper.
+      expect(withRegions(tiles, { ...mostly, paperShare: 0.18, inkShare: 0.005 })).toMatchObject({
+        decision: 'convert',
+        reason: 'light-background',
+      });
+      // No caption, or hardly any paper: a photo (with a border).
+      expect(withRegions(tiles, { ...mostly, paperShare: 0.18, inkShare: 0 })).toMatchObject({
+        decision: 'skip',
+        reason: 'photo',
+      });
+      expect(withRegions(tiles, { ...mostly, paperShare: 0.05, inkShare: 0.01 })).toMatchObject({
+        decision: 'skip',
+        reason: 'photo',
+      });
+      // A figure whose picture is not clean is still a photo.
+      expect(
+        withRegions(tiles, {
+          ...mostly,
+          paperShare: 0.18,
+          inkShare: 0.005,
+          uncleanPictureShare: 0.4,
+        }),
+      ).toMatchObject({ decision: 'skip', reason: 'photo' });
+    });
+
+    describe('on a transparent canvas', () => {
+      const floating = {
+        borderTransparentShare: 1,
+        visibleShare: 0.2,
+        borderLightShare: 0,
+        lightShare: 0.3,
+        dimShare: 0.25,
+        darkShare: 0.25,
+      };
+      const boxes = { keptShare: 0.75, keptVividShare: 0.75, paperShare: 0.005, inkPieces: 5 };
+
+      it('converts colored boxes with connectors and text standing on the canvas', () => {
+        // Most of the ink is the outline of the boxes; a little stands alone.
+        expect(
+          withRegions(floating, {
+            ...boxes,
+            inkShare: 0.24,
+            inkEntangledShare: 0.2,
+            inkStandaloneShare: 0.03,
+          }),
+        ).toMatchObject({ decision: 'convert', reason: 'dark-on-transparent' });
+      });
+
+      it('leaves a bright mark alone when its only dark part is an outline or shadow', () => {
+        expect(
+          withRegions(floating, {
+            ...boxes,
+            inkShare: 0.24,
+            inkEntangledShare: 0.24,
+            inkStandaloneShare: 0,
+          }),
+        ).toMatchObject({ decision: 'skip', reason: 'uncertain' });
+        expect(
+          withRegions(floating, {
+            ...boxes,
+            keptShare: 1,
+            keptVividShare: 1,
+            inkShare: 0,
+            inkStandaloneShare: 0,
+          }),
+        ).toMatchObject({ decision: 'skip', reason: 'theme-neutral' });
+      });
+
+      it('tells a diagram with light panels from a mascot by its text', () => {
+        const lightBody = {
+          keptShare: 0.1,
+          paperShare: 0.7,
+          inkShare: 0.1,
+          inkStandaloneShare: 0.08,
+        };
+        expect(withRegions(floating, { ...lightBody, inkPieces: 300 })).toMatchObject({
+          decision: 'convert',
+          reason: 'light-background',
+          detail: 'light panels and text on a transparent canvas',
+        });
+        expect(withRegions(floating, { ...lightBody, inkPieces: 8 })).toMatchObject({
+          decision: 'skip',
+          reason: 'uncertain',
+        });
+      });
+
+      it('does not call an image neutral while ink stands alone on the canvas', () => {
+        expect(
+          withRegions(floating, { keptShare: 0.1, paperShare: 0.8, inkShare: 0.05, inkPieces: 8 }),
+        ).toMatchObject({ decision: 'skip', reason: 'uncertain' });
+      });
     });
   });
 });
