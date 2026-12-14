@@ -373,6 +373,361 @@ function screenshotWithShadow() {
   );
 }
 
+// --- round 6: color scales -----------------------------------------------------
+// Heatmaps whose tones must come out in order (SPEC 4.3, "Order guard"), and
+// images that look a little like them and are no scales. Where every cell
+// lies, and which step of the scale it shows, is written to
+// fixtures/scales.json for test/order.test.ts.
+
+const SCALES = {
+  blues: [
+    '#f7fbff',
+    '#deebf7',
+    '#c6dbef',
+    '#9ecae1',
+    '#6baed6',
+    '#4292c6',
+    '#2171b5',
+    '#08519c',
+    '#08306b',
+  ],
+  greens: [
+    '#f7fcf5',
+    '#e5f5e0',
+    '#c7e9c0',
+    '#a1d99b',
+    '#74c476',
+    '#41ab5d',
+    '#238b45',
+    '#006d2c',
+    '#00441b',
+  ],
+  ylorrd: [
+    '#ffffcc',
+    '#ffeda0',
+    '#fed976',
+    '#feb24c',
+    '#fd8d3c',
+    '#fc4e2a',
+    '#e31a1c',
+    '#bd0026',
+    '#800026',
+  ],
+  ylgnbu: [
+    '#ffffd9',
+    '#edf8b1',
+    '#c7e9b4',
+    '#7fcdbb',
+    '#41b6c4',
+    '#1d91c0',
+    '#225ea8',
+    '#253494',
+    '#081d58',
+  ],
+  viridis: [
+    '#440154',
+    '#482878',
+    '#3e4989',
+    '#31688e',
+    '#26828e',
+    '#1f9e89',
+    '#35b779',
+    '#6ece58',
+    '#b5de2b',
+    '#fde725',
+  ],
+  reds: [
+    '#fff5f0',
+    '#fee0d2',
+    '#fcbba1',
+    '#fc9272',
+    '#fb6a4a',
+    '#ef3b2c',
+    '#cb181d',
+    '#a50f15',
+    '#67000d',
+  ],
+  contributions: ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'],
+};
+
+/** Geometry of the scale fixtures, by file name: sample points per step, low to high. */
+const scaleGeometry = {};
+
+/**
+ * A grid of flat cells. `step(col, row)` picks the step of the scale a cell
+ * shows. Returns the markup and, per step, a point well inside every cell of
+ * that step (its upper left part, clear of a number printed in the middle).
+ */
+function heatmapGrid({ x, y, cols, rows, cell, gap, scale, step, rx = 0, annotate = false }) {
+  let body = '';
+  const points = scale.map(() => []);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const k = step(col, row);
+      const cx = x + col * (cell + gap);
+      const cy = y + row * (cell + gap);
+      body += `<rect x="${cx}" y="${cy}" width="${cell}" height="${cell}"${rx ? ` rx="${rx}"` : ''} fill="${scale[k]}"/>`;
+      if (annotate)
+        body += text(
+          cx + cell / 2,
+          cy + cell / 2 + 5,
+          String(k * 12 + ((col * 7 + row * 3) % 10)),
+          {
+            size: 12,
+            anchor: 'middle',
+            fill: k >= scale.length / 2 ? '#ffffff' : '#24292f',
+          },
+        );
+      const inset = Math.max(3, Math.round(cell / 5));
+      points[k].push([cx + inset, cy + inset]);
+    }
+  }
+  return { body, points };
+}
+
+/** Deterministic cell values: a smooth field, so that neighbors are near in value. */
+const smoothSteps = (seed, n, scale = 0.35) => {
+  const noise = valueNoise(seed);
+  return (col, row) =>
+    Math.max(
+      0,
+      Math.min(n - 1, Math.floor(fbm(noise, col * scale, row * scale, 3) * 1.6 * n - 0.3 * n)),
+    );
+};
+/** Deterministic cell values with no order at all. */
+const randomSteps = (seed, n, cols) => {
+  const rand = mulberry32(seed);
+  const values = Array.from({ length: 4096 }, () => Math.floor(rand() * n));
+  return (col, row) => values[row * cols + col];
+};
+/** Every step in turn, along the diagonals. */
+const diagonalSteps = (n) => (col, row) => (col + row) % n;
+
+/** A labeled heatmap with white gaps between the cells: the classic seaborn look. */
+function heatmapGapped(name, scale, { gap, steps, annotate = false, title }) {
+  const cols = 9;
+  const rows = 6;
+  const cell = 44;
+  const grid = heatmapGrid({ x: 90, y: 60, cols, rows, cell, gap, scale, step: steps, annotate });
+  scaleGeometry[name] = { steps: grid.points };
+  let labels = '';
+  for (let col = 0; col < cols; col++)
+    labels += text(
+      90 + col * (cell + gap) + cell / 2,
+      60 + rows * (cell + gap) + 18,
+      `w${col + 1}`,
+      {
+        size: 12,
+        anchor: 'middle',
+        fill: '#57606a',
+      },
+    );
+  ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].forEach((day, row) => {
+    labels += text(80, 60 + row * (cell + gap) + cell / 2 + 4, day, {
+      size: 12,
+      anchor: 'end',
+      fill: '#57606a',
+    });
+  });
+  return (
+    `<rect width="560" height="400" fill="#ffffff"/>` +
+    text(90, 38, title, { size: 18, weight: 700 }) +
+    grid.body +
+    labels
+  );
+}
+
+/** Cells that touch, as imshow and pcolormesh draw them. */
+function heatmapFlush(name, scale, { steps, title }) {
+  const cols = 12;
+  const rows = 7;
+  const cell = 36;
+  const grid = heatmapGrid({ x: 70, y: 60, cols, rows, cell, gap: 0, scale, step: steps });
+  scaleGeometry[name] = { steps: grid.points };
+  let axes = `<rect x="70" y="60" width="${cols * cell}" height="${rows * cell}" fill="none" stroke="#24292f" stroke-width="1"/>`;
+  for (let col = 0; col <= cols; col += 3)
+    axes += text(70 + col * cell, 60 + rows * cell + 18, String(col * 5), {
+      size: 12,
+      anchor: 'middle',
+      fill: '#57606a',
+    });
+  for (let row = 0; row <= rows; row += 2)
+    axes += text(62, 64 + row * cell, String(row * 10), {
+      size: 12,
+      anchor: 'end',
+      fill: '#57606a',
+    });
+  return (
+    `<rect width="560" height="360" fill="#ffffff"/>` +
+    text(70, 38, title, { size: 18, weight: 700 }) +
+    grid.body +
+    axes
+  );
+}
+
+/** A contribution calendar: small rounded cells, a gray step for "none", a legend row. */
+function contributionCalendar(name) {
+  const scale = SCALES.contributions;
+  const rand = mulberry32(91);
+  const values = Array.from({ length: 4096 }, () => {
+    const v = rand();
+    return v < 0.3 ? 0 : v < 0.55 ? 1 : v < 0.75 ? 2 : v < 0.9 ? 3 : 4;
+  });
+  const cols = 36;
+  const grid = heatmapGrid({
+    x: 44,
+    y: 44,
+    cols,
+    rows: 7,
+    cell: 11,
+    gap: 3,
+    scale,
+    rx: 2,
+    step: (col, row) => values[row * cols + col],
+  });
+  const legend = heatmapGrid({
+    x: 440,
+    y: 158,
+    cols: 5,
+    rows: 1,
+    cell: 11,
+    gap: 3,
+    scale,
+    rx: 2,
+    step: (col) => col,
+  });
+  scaleGeometry[name] = { steps: grid.points.map((list, k) => [...list, ...legend.points[k]]) };
+  let labels = '';
+  ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'].forEach((month, k) => {
+    labels += text(44 + k * 63, 34, month, { size: 11, fill: '#57606a' });
+  });
+  ['Mon', 'Wed', 'Fri'].forEach((day, k) => {
+    labels += text(36, 68 + k * 28, day, { size: 10, anchor: 'end', fill: '#57606a' });
+  });
+  return (
+    `<rect width="580" height="190" fill="#ffffff"/>` +
+    grid.body +
+    legend.body +
+    labels +
+    text(432, 168, 'Less', { size: 11, anchor: 'end', fill: '#57606a' }) +
+    text(516, 168, 'More', { size: 11, fill: '#57606a' }) +
+    text(44, 168, '412 contributions in the last 8 months', { size: 12, fill: '#24292f' })
+  );
+}
+
+/** A heatmap with gaps and a continuous color bar next to it, with ticks. */
+function heatmapWithLegend(name) {
+  const scale = SCALES.reds;
+  const cols = 8;
+  const rows = 6;
+  const cell = 44;
+  const gap = 2;
+  const grid = heatmapGrid({
+    x: 80,
+    y: 60,
+    cols,
+    rows,
+    cell,
+    gap,
+    scale,
+    step: smoothSteps(23, scale.length, 0.45),
+  });
+  const top = 60;
+  const height = rows * (cell + gap) - gap;
+  const stops = scale
+    .map((color, k) => `<stop offset="${k / (scale.length - 1)}" stop-color="${color}"/>`)
+    .join('');
+  // The bar runs from the lowest step at the bottom to the highest at the top.
+  let bar =
+    `<defs><linearGradient id="bar" x1="0" y1="1" x2="0" y2="0">${stops}</linearGradient></defs>` +
+    `<rect x="480" y="${top}" width="22" height="${height}" fill="url(#bar)"/>` +
+    `<rect x="480" y="${top}" width="22" height="${height}" fill="none" stroke="#24292f" stroke-width="1"/>`;
+  for (let k = 0; k <= 4; k++) {
+    const ty = top + (height * k) / 4;
+    bar +=
+      `<path d="M502,${ty} h5" stroke="#24292f" stroke-width="1"/>` +
+      text(512, ty + 4, (1 - k / 4).toFixed(2), { size: 12, fill: '#24292f' });
+  }
+  const legend = [];
+  for (let k = 0; k < 24; k++)
+    legend.push([491, Math.round(top + height - 6 - ((height - 12) * k) / 23)]);
+  scaleGeometry[name] = { steps: grid.points, legend };
+  return (
+    `<rect width="580" height="380" fill="#ffffff"/>` +
+    text(80, 38, 'Error rate by region and hour', { size: 18, weight: 700 }) +
+    grid.body +
+    bar
+  );
+}
+
+/** Not a scale: bars in six series colors, with a legend. */
+function categoricalChart() {
+  const colors = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#b07aa1'];
+  const names = ['api', 'web', 'jobs', 'cache', 'search', 'mail'];
+  const rand = mulberry32(5);
+  let body =
+    `<rect width="640" height="400" fill="#ffffff"/>` +
+    text(60, 36, 'Requests by service', { size: 18, weight: 700 });
+  for (let i = 0; i <= 4; i++) {
+    const y = 330 - i * 60;
+    body += `<line x1="60" y1="${y}" x2="610" y2="${y}" stroke="#e5e7eb" stroke-width="1"/>`;
+    body += text(52, y + 4, String(i * 25), { size: 12, fill: '#57606a', anchor: 'end' });
+  }
+  for (let group = 0; group < 4; group++) {
+    colors.forEach((color, k) => {
+      const h = Math.round(40 + rand() * 190);
+      body += `<rect x="${76 + group * 136 + k * 20}" y="${330 - h}" width="20" height="${h}" fill="${color}"/>`;
+    });
+    body += text(76 + group * 136 + 60, 350, `Q${group + 1}`, {
+      size: 12,
+      fill: '#57606a',
+      anchor: 'middle',
+    });
+  }
+  body += `<line x1="60" y1="330" x2="610" y2="330" stroke="#24292f" stroke-width="1.5"/>`;
+  names.forEach((name, k) => {
+    body +=
+      `<rect x="${60 + k * 92}" y="368" width="14" height="14" fill="${colors[k]}"/>` +
+      text(80 + k * 92, 380, name, { size: 13, fill: '#24292f' });
+  });
+  return body;
+}
+
+/** Not a scale: a diagram of pastel boxes, some touching, in unrelated colors. */
+function pastelDiagram() {
+  const box = (x, y, w, h, fill, stroke, label) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
+    text(x + w / 2, y + h / 2 + 5, label, { anchor: 'middle', size: 15, fill: '#24292f' });
+  return (
+    `<rect width="640" height="380" fill="#ffffff"/>` +
+    `<rect x="24" y="24" width="592" height="150" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>` +
+    text(40, 48, 'Ingest', { size: 13, weight: 700, fill: '#57606a' }) +
+    box(40, 70, 130, 80, '#f8cecc', '#b85450', 'Sources') +
+    box(180, 70, 130, 80, '#dae8fc', '#6c8ebf', 'Queue') +
+    box(320, 70, 130, 80, '#d5e8d4', '#82b366', 'Workers') +
+    box(460, 70, 130, 80, '#fff2cc', '#d6b656', 'Store') +
+    `<rect x="24" y="200" width="592" height="150" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>` +
+    text(40, 224, 'Serve', { size: 13, weight: 700, fill: '#57606a' }) +
+    box(40, 246, 180, 80, '#e1d5e7', '#9673a6', 'Index') +
+    box(230, 246, 180, 80, '#ffe6cc', '#d79b00', 'API') +
+    box(420, 246, 170, 80, '#dae8fc', '#6c8ebf', 'Clients') +
+    `<path d="M105,150 v60 M245,150 v60 M385,150 v60 M525,150 v60" stroke="#57606a" stroke-width="2" fill="none"/>`
+  );
+}
+
+/**
+ * Not a scale: a mark filled with a gradient, next to a dark wordmark, on a
+ * transparent canvas. The mark (16..96 x 14..94) is kept whole.
+ */
+function gradientMark() {
+  return (
+    `<defs><linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset="0.5" stop-color="#ec4899"/><stop offset="1" stop-color="#fb923c"/></linearGradient></defs>` +
+    `<rect x="16" y="14" width="80" height="80" rx="20" fill="url(#mark)"/>` +
+    `<path d="M40,66 l16,-28 l16,28 z" fill="#ffffff"/>` +
+    `<text x="116" y="74" font-family="${FONT}" font-size="54" font-weight="700" fill="#1b1f23">prism</text>`
+  );
+}
+
 // --- tiny hand-rolled encoders for formats sharp cannot write ----------------
 
 // --- round 2A: kept regions ---------------------------------------------------
@@ -931,6 +1286,81 @@ async function main() {
       .png()
       .toBuffer(),
   );
+
+  // round 6: color scales, and their look-alikes
+  const scaleFixture = async (name, w, h, body) =>
+    save(
+      name,
+      await render(svgDoc(w, h, body))
+        .flatten({ background: '#fff' })
+        .png()
+        .toBuffer(),
+    );
+  await scaleFixture(
+    'heatmap-blues.png',
+    560,
+    400,
+    heatmapGapped('heatmap-blues.png', SCALES.blues, {
+      gap: 2,
+      steps: smoothSteps(11, SCALES.blues.length),
+      title: 'Sessions per weekday',
+    }),
+  );
+  await scaleFixture(
+    'heatmap-ylorrd.png',
+    560,
+    400,
+    heatmapGapped('heatmap-ylorrd.png', SCALES.ylorrd, {
+      gap: 3,
+      steps: randomSteps(3, SCALES.ylorrd.length, 9),
+      annotate: true,
+      title: 'Latency by weekday (ms)',
+    }),
+  );
+  await scaleFixture(
+    'heatmap-viridis.png',
+    560,
+    400,
+    heatmapGapped('heatmap-viridis.png', SCALES.viridis, {
+      gap: 1,
+      steps: diagonalSteps(SCALES.viridis.length),
+      title: 'Load by weekday',
+    }),
+  );
+  await scaleFixture(
+    'heatmap-contributions.png',
+    580,
+    190,
+    contributionCalendar('heatmap-contributions.png'),
+  );
+  await scaleFixture(
+    'heatmap-flush-greens.png',
+    560,
+    360,
+    heatmapFlush('heatmap-flush-greens.png', SCALES.greens, {
+      steps: smoothSteps(17, SCALES.greens.length, 0.3),
+      title: 'Coverage',
+    }),
+  );
+  await scaleFixture(
+    'heatmap-flush-ylgnbu.png',
+    560,
+    360,
+    heatmapFlush('heatmap-flush-ylgnbu.png', SCALES.ylgnbu, {
+      steps: randomSteps(29, SCALES.ylgnbu.length, 12),
+      title: 'Depth',
+    }),
+  );
+  await scaleFixture('heatmap-legend.png', 580, 380, heatmapWithLegend('heatmap-legend.png'));
+  await scaleFixture('chart-categorical.png', 640, 400, categoricalChart());
+  await scaleFixture('diagram-pastel.png', 640, 380, pastelDiagram());
+  await save(
+    'logo-gradient-mark.png',
+    await render(svgDoc(420, 108, gradientMark()))
+      .png()
+      .toBuffer(),
+  );
+  await save('scales.json', JSON.stringify(scaleGeometry) + '\n');
 
   // signals disagree
   await save(

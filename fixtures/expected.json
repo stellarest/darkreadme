@@ -49,5 +49,15 @@
   "svg-themed.svg": { "decision": "skip", "reason": "already-themed" },
   "svg-embedded-raster.svg": { "decision": "skip", "reason": "unsupported" },
   "svg-color-filter.svg": { "decision": "skip", "reason": "unsupported" },
-  "svg-foreign-object.svg": { "decision": "skip", "reason": "unsupported" }
+  "svg-foreign-object.svg": { "decision": "skip", "reason": "unsupported" },
+  "heatmap-blues.png": { "decision": "convert", "reason": "light-background" },
+  "heatmap-ylorrd.png": { "decision": "convert", "reason": "light-background" },
+  "heatmap-viridis.png": { "decision": "convert", "reason": "light-background" },
+  "heatmap-contributions.png": { "decision": "convert", "reason": "light-background" },
+  "heatmap-flush-greens.png": { "decision": "convert", "reason": "light-background" },
+  "heatmap-flush-ylgnbu.png": { "decision": "convert", "reason": "light-background" },
+  "heatmap-legend.png": { "decision": "convert", "reason": "light-background" },
+  "chart-categorical.png": { "decision": "convert", "reason": "light-background" },
+  "diagram-pastel.png": { "decision": "convert", "reason": "light-background" },
+  "logo-gradient-mark.png": { "decision": "convert", "reason": "dark-on-transparent" }
 }

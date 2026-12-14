@@ -15,8 +15,9 @@ const expected = JSON.parse(readFileSync(join(FIXTURES, 'expected.json'), 'utf8'
 
 describe('fixture verdicts', () => {
   it('has an expectation for every fixture image and no stale entries', () => {
+    // `scales.json` is not an image: it holds the sample points of the heatmap fixtures.
     const images = readdirSync(FIXTURES)
-      .filter((f) => f !== 'expected.json' && !f.startsWith('.'))
+      .filter((f) => f !== 'expected.json' && f !== 'scales.json' && !f.startsWith('.'))
       .sort();
     expect(Object.keys(expected).sort()).toEqual(images);
   });
