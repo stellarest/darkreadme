@@ -178,6 +178,15 @@ Rules for kept regions:
   (pale photo patches on white), the image is skipped. Missing a conversion is
   acceptable; converting part of a picture is not.
 
+**Order guard.** A color scale carries data: the cells of a heatmap, the
+steps of a sequential legend, a contour plot. Its tones must come out in the
+same order or in exactly the reverse order, never folded (part kept, part
+mapped, so that a middle value becomes the lightest). darkreadme finds ramps
+in the original, that is chains of similar colors whose lightness runs in one
+direction, whether they are flat cells separated by gaps or a continuous
+gradient, and checks them in the result. If a ramp is no longer monotonic, the
+image is skipped with that reason. A reader must never be led to misread data.
+
 **Contrast guard.** After the transform, content that was clearly readable in
 the original must still be readable. If edges that were strong in the original
 have collapsed in the result, the image is skipped with a reason instead of
