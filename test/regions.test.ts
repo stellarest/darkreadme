@@ -185,6 +185,54 @@ describe('kept regions: vivid light fills', () => {
     expect(identical(image, out, 40, 30, 160, 50)).toBe(true);
   });
 
+  // A sequential color scale: bands from near white to deep blue.
+  const SCALE: Rgb[] = [
+    [247, 251, 255],
+    [208, 225, 242],
+    [148, 196, 223],
+    [107, 174, 214],
+    [74, 152, 201],
+    [46, 126, 188],
+    [23, 100, 171],
+    [8, 74, 145],
+    [8, 48, 107],
+  ];
+
+  it('does not cut a color scale into a kept part and a mapped part', () => {
+    const image = canvas(200, 260);
+    frame(image, 79, 19, 42, 9 * 24 + 2, 1, INK);
+    SCALE.forEach((color, k) => rect(image, 80, 20 + 24 * k, 40, 24, color));
+    const { out, plan } = run(image);
+    // The middle bands are vivid and light enough to be kept on their own;
+    // with soft steps to the bands above and below they are not.
+    expect(plan.stats.kept).toBe(0);
+    const lightness = SCALE.map((_, k) => pixel(out, 100, 32 + 24 * k)).map(
+      ([r, g, b]) => 0.2126 * (r as number) + 0.7152 * (g as number) + 0.0722 * (b as number),
+    );
+    for (let k = 1; k < lightness.length; k++)
+      expect(lightness[k] as number).toBeGreaterThan(lightness[k - 1] as number);
+  });
+
+  it('does not keep a vivid glow that fades into the paper', () => {
+    const image = canvas(200, 200);
+    for (let y = 0; y < 200; y++) {
+      for (let x = 0; x < 200; x++) {
+        const t = Math.min(1, Math.hypot(x - 100, y - 100) / 80);
+        rect(image, x, y, 1, 1, [255, Math.round(120 + 135 * t), Math.round(40 + 215 * t)]);
+      }
+    }
+    expect(run(image).plan.stats.kept).toBe(0);
+  });
+
+  it('still keeps chips that lie against each other with a clear step', () => {
+    const image = canvas(240, 120);
+    rect(image, 30, 30, 60, 50, CHIP);
+    rect(image, 90, 30, 60, 50, [120, 200, 255]);
+    rect(image, 150, 30, 60, 50, [255, 213, 79]);
+    const { out } = run(image);
+    expect(identical(image, out, 34, 34, 172, 42)).toBe(true);
+  });
+
   it('re-blends the anti-aliased edge of a chip against the mapped paper', () => {
     const image = canvas(200, 120);
     rect(image, 30, 30, 100, 40, CHIP);
@@ -277,6 +325,95 @@ describe('kept regions: pictures', () => {
     expect(plan.stats.kept).toBe(0);
     expect(pixel(out, 24, 50)).toEqual(base.rgb8(...INK));
     expect(pixel(out, 250, 110)).toEqual(base.rgb8(36, 41, 47));
+  });
+});
+
+describe('kept regions: what is not a picture', () => {
+  /** A gray panel full of flat colored chips with dense "text" on them. */
+  function chipPanel(): RgbaImage {
+    const image = canvas(240, 200);
+    rect(image, 60, 20, 120, 160, [176, 176, 176]);
+    const chips: Rgb[] = [
+      [226, 172, 166],
+      [139, 46, 62],
+      [224, 172, 212],
+    ];
+    for (let k = 0; k < 9; k++) {
+      const y = 28 + k * 17;
+      const chip = chips[k % 3] as Rgb;
+      rect(image, 70, y, 100, 13, chip);
+      // Glyph-like strokes with anti-aliased sides.
+      for (let x = 76; x < 164; x += 4) {
+        const ink: Rgb = k % 3 === 1 ? [255, 255, 255] : INK;
+        const half = chip.map((c, j) => Math.round((c + (ink[j] as number)) / 2)) as [
+          number,
+          number,
+          number,
+        ];
+        rect(image, x, y + 3, 1, 7, ink);
+        rect(image, x + 1, y + 3, 1, 7, half);
+        if (x % 8 === 0) rect(image, x, y + 3, 3, 1, ink);
+      }
+    }
+    return image;
+  }
+
+  it('does not take a panel of flat chips and text for a picture', () => {
+    const image = chipPanel();
+    const { out, plan } = run(image);
+    expect(plan.stats.pictures).toBe(0);
+    // The panel goes through the base mapping like any flat gray.
+    expect(pixel(out, 64, 100)).toEqual(base.rgb8(176, 176, 176));
+  });
+
+  it('does not take a color scale for a picture, however many tones it has', () => {
+    const image = canvas(200, 300);
+    frame(image, 87, 19, 26, 262, 1, INK);
+    for (let y = 0; y < 260; y++) {
+      const t = y / 259;
+      rect(image, 88, 20 + y, 24, 1, [
+        Math.round(8 + 99 * t),
+        Math.round(48 + 126 * t),
+        Math.round(107 + 107 * t),
+      ]);
+    }
+    const { plan } = run(image);
+    expect(plan.stats.pictures).toBe(0);
+    expect(plan.stats.kept).toBe(0);
+  });
+
+  it('still takes a small busy thumbnail for a picture', () => {
+    const image = canvas(160, 120);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const noise = Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 24;
+        rect(image, 60 + x, 40 + y, 1, 1, [30 + (noise % 120), 60 + ((noise >> 1) % 100), 40]);
+      }
+    }
+    const { out, plan } = run(image);
+    expect(plan.stats.pictures).toBe(1);
+    expect(identical(image, out, 64, 44, 24, 24)).toBe(true);
+  });
+
+  it('takes a shallow busy strip for a picture only when it is colored', () => {
+    const strip = (gray: boolean): RgbaImage => {
+      const image = canvas(160, 120);
+      for (let y = 0; y < 40; y++) {
+        for (let x = 0; x < 13; x++) {
+          const noise = Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 24;
+          const v = 40 + (noise % 120);
+          rect(image, 70 + x, 40 + y, 1, 1, gray ? [v, v, v] : [v, 60 + ((noise >> 1) % 100), 40]);
+        }
+      }
+      return image;
+    };
+    // Too narrow for the usual depth of a picture, but busy all over.
+    const colored = strip(false);
+    const kept = run(colored);
+    expect(kept.plan.stats.pictures).toBe(1);
+    expect(identical(colored, kept.out, 72, 44, 9, 32)).toBe(true);
+    // The same in gray is smeared text or a soft shadow: base mapped.
+    expect(run(strip(true)).plan.stats.pictures).toBe(0);
   });
 });
 

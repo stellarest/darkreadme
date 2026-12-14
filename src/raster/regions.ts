@@ -48,6 +48,18 @@ export const REGION = {
   seedDepth: 3,
   /** ...and at least this many pixels. */
   seedArea: 80,
+  /**
+   * A fill is bounded by a real edge where the color this far inside it and
+   * the color this far outside differ by at least `fillEdge` in a channel...
+   */
+  fillEdgeReach: 3,
+  fillEdge: 40,
+  /**
+   * ...and it is not kept when this many outline pixels, and this share of
+   * its outline, have no such edge.
+   */
+  fillWeakMin: 8,
+  fillWeakShare: 0.04,
   /** An enclosed hole is kept when no larger than this share of its region... */
   holeRatio: 0.6,
   /** ...and a hole of bare paper inside a picture only up to this share. */
@@ -74,10 +86,24 @@ export const REGION = {
   pictureBoxArea: 0.9,
   /** ...or, whatever its sides, fills this share of the box. */
   pictureBoxFull: 0.95,
+  /** Largest step to a neighbor of a pixel of continuous tone. */
+  toneStep: 24,
+  /** Share of a picture's pixels that are continuous tone... */
+  pictureTone: 0.06,
+  /** ...unless this share of its pixels differs from neighbors in both directions. */
+  pictureBusy: 0.9,
   /** Smallest solid object that can be a picture. */
   pictureArea: 256,
   /** A picture has a point this far from its outline: no text stroke does. */
   pictureDepth: 8,
+  /**
+   * ...or this far, when it is busy all over and colored: a small thumbnail
+   * whose light parts leave it no deeper. Smeared text and soft gray shadows
+   * are busy too, but gray.
+   */
+  pictureDepthBusy: 6,
+  /** Largest gray share of a picture that shallow. */
+  pictureShallowNeutral: 0.5,
   /** Share of a picture's pixels that differ from a neighbor. */
   pictureVariation: 0.5,
   /** Largest share of a picture within reach of its most common color... */
@@ -642,6 +668,8 @@ export function analyzeRegions(
   const count = objects.count + 1;
   const oVariation = new Int32Array(count);
   const oTexture = new Int32Array(count);
+  const oTone = new Int32Array(count);
+  const oBoth = new Int32Array(count);
   const oSeed = new Int32Array(count);
   const oShadow = new Int32Array(count);
   const oNeutral = new Int32Array(count);
@@ -659,6 +687,32 @@ export function analyzeRegions(
       if (!l) continue;
       if ((edge[i] as number) >= variationMin) oVariation[l]!++;
       if ((edge[i] as number) >= textureMin) oTexture[l]!++;
+      // Continuous tone: the pixel differs a little from its neighbors in
+      // both directions, and from none of them by much. Flat shapes do not
+      // vary, their anti-aliased edges vary by a lot, and a gradient along
+      // one axis (a color scale) varies in one direction only. A busy
+      // thumbnail varies by a lot, but everywhere and in both directions.
+      if ((edge[i] as number) >= variationMin) {
+        const p = i * 4;
+        const step = (q: number): number =>
+          Math.max(
+            Math.abs((data[p] as number) - (data[q] as number)),
+            Math.abs((data[p + 1] as number) - (data[q + 1] as number)),
+            Math.abs((data[p + 2] as number) - (data[q + 2] as number)),
+          );
+        const across = Math.max(
+          x > 0 && visible[i - 1] ? step(p - 4) : 0,
+          x + 1 < width && visible[i + 1] ? step(p + 4) : 0,
+        );
+        const along = Math.max(
+          y > 0 && visible[i - width] ? step(p - width * 4) : 0,
+          y + 1 < height && visible[i + width] ? step(p + width * 4) : 0,
+        );
+        if (across >= variationMin && along >= variationMin) {
+          oBoth[l]!++;
+          if ((edge[i] as number) <= REGION.toneStep) oTone[l]!++;
+        }
+      }
       if (seed[i] === 2) oSeed[l]!++;
       if (shadowKind[i]) oShadow[l]!++;
       {
@@ -683,10 +737,18 @@ export function analyzeRegions(
   let candidatePixels = 0;
   for (let l = 1; l < count; l++) {
     const area = objects.areas[l] as number;
+    const busy = (oBoth[l] as number) >= area * REGION.pictureBusy;
     if (
       area >= REGION.pictureArea &&
-      (oDepth[l] as number) >= REGION.pictureDepth &&
+      ((oDepth[l] as number) >= REGION.pictureDepth ||
+        (busy &&
+          (oDepth[l] as number) >= REGION.pictureDepthBusy &&
+          (oNeutral[l] as number) <= area * REGION.pictureShallowNeutral)) &&
       (oVariation[l] as number) >= area * REGION.pictureVariation &&
+      // Real texture: continuous tone, or hardly a flat pixel at all (a small
+      // busy thumbnail). Flat shapes and text, however many, are a diagram,
+      // and a gradient along one axis is a color scale.
+      ((oTone[l] as number) >= area * REGION.pictureTone || busy) &&
       // All vivid and readable: a (gradient) fill, handled as one below.
       (oSeed[l] as number) < area * 0.9 &&
       (oShadow[l] as number) < area * REGION.shadowObject &&
@@ -765,6 +827,39 @@ export function analyzeRegions(
     }
   }
 
+  /** Walk from i toward larger `field` values; return the pixel reached. */
+  const climb = (i: number, field: Uint8Array, target: number): number => {
+    let at = i;
+    for (let step = 0; step < 6 && (field[at] as number) < target; step++) {
+      const x = at % width;
+      const y = (at - x) / width;
+      let best = at;
+      let bestValue = field[at] as number;
+      for (const [dx, dy] of NEIGHBORS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const j = ny * width + nx;
+        if ((field[j] as number) > bestValue) {
+          bestValue = field[j] as number;
+          best = j;
+        }
+      }
+      if (best === at) break;
+      at = best;
+    }
+    return at;
+  };
+
+  const colorStep = (i: number, j: number): number => {
+    const p = i * 4;
+    const q = j * 4;
+    return Math.max(
+      Math.abs((data[p] as number) - (data[q] as number)),
+      Math.abs((data[p + 1] as number) - (data[q + 1] as number)),
+      Math.abs((data[p + 2] as number) - (data[q + 2] as number)),
+    );
+  };
   // --- 4. Kept regions -------------------------------------------------------
   // kind: 0 none, 1 vivid fill (and what it encloses), 2 picture.
   const kind = new Uint8Array(n);
@@ -939,6 +1034,84 @@ export function analyzeRegions(
     }
   }
 
+  // 4b-2. A fill is kept only when real edges bound it. Where its outline has
+  // no clear step to what lies beyond (the next band of a color scale, the
+  // pale end of a glow), keeping it would cut a run of tones in two: one part
+  // frozen, the rest mapped, and their order lost. Such a fill goes through
+  // the base mapping whole, which keeps the order of its tones.
+  {
+    const fill = new Uint8Array(n);
+    let any = false;
+    for (let i = 0; i < n; i++) {
+      if (kind[i] === 1) {
+        fill[i] = 1;
+        any = true;
+      }
+    }
+    if (any) {
+      const reach = REGION.fillEdgeReach;
+      const inside = depthInside(fill, width, height, reach);
+      const beyond = distanceTo(fill, width, height, reach);
+      const fills = labelComponents(fill, width, height, 8);
+      // What a fill encloses (the text on a chip, the faces inside a mark) is
+      // its content, not its boundary: thin strokes have no color "beyond".
+      const rest = new Uint8Array(n);
+      for (let i = 0; i < n; i++) if (!fill[i]) rest[i] = 1;
+      const around = labelComponents(rest, width, height, 4);
+      const reachesEdge = new Uint8Array(around.count + 1);
+      for (let x = 0; x < width; x++) {
+        reachesEdge[around.labels[x] as number] = 1;
+        reachesEdge[around.labels[(height - 1) * width + x] as number] = 1;
+      }
+      for (let y = 0; y < height; y++) {
+        reachesEdge[around.labels[y * width] as number] = 1;
+        reachesEdge[around.labels[y * width + width - 1] as number] = 1;
+      }
+      const outline = new Int32Array(fills.count + 1);
+      const weak = new Int32Array(fills.count + 1);
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          if ((inside[i] as number) !== 1) continue;
+          const l = fills.labels[i] as number;
+          let at = -1;
+          let outer = false;
+          let soft = false;
+          const look = (j: number) => {
+            if (fill[j]) return;
+            const a = around.labels[j] as number;
+            if (!reachesEdge[a] && (around.areas[a] as number) <= (fills.areas[l] as number))
+              return;
+            outer = true;
+            // The canvas and a picture are edges in their own right.
+            if (kind[j] || !visible[j]) return;
+            if (at < 0) at = climb(i, inside, reach);
+            if (colorStep(at, climb(j, beyond, reach)) < REGION.fillEdge) soft = true;
+          };
+          if (x > 0) look(i - 1);
+          if (x + 1 < width) look(i + 1);
+          if (y > 0) look(i - width);
+          if (y + 1 < height) look(i + width);
+          if (outer) outline[l]!++;
+          if (soft) weak[l]!++;
+        }
+      }
+      const open = new Uint8Array(fills.count + 1);
+      let anyOpen = false;
+      for (let l = 1; l <= fills.count; l++) {
+        if (
+          (weak[l] as number) >=
+          Math.max(REGION.fillWeakMin, (outline[l] as number) * REGION.fillWeakShare)
+        ) {
+          open[l] = 1;
+          anyOpen = true;
+        }
+      }
+      if (anyOpen) for (let i = 0; i < n; i++) if (open[fills.labels[i] as number]) kind[i] = 0;
+    }
+  }
+
   // 4c. Enclosed content: holes of the kept mask, size-limited. A hole that is
   // nothing but paper is see-through (the counter of a letter, the middle of
   // a ring): a fill lets it through, a picture keeps it only when it is small.
@@ -1054,39 +1227,6 @@ export function analyzeRegions(
   const depth = depthInside(keptMask, width, height, REGION.fringe + 2);
   const away = distanceTo(keptMask, width, height, REGION.standaloneDistance + 1);
 
-  /** Walk from i toward larger `field` values; return the pixel reached. */
-  const climb = (i: number, field: Uint8Array, target: number): number => {
-    let at = i;
-    for (let step = 0; step < 6 && (field[at] as number) < target; step++) {
-      const x = at % width;
-      const y = (at - x) / width;
-      let best = at;
-      let bestValue = field[at] as number;
-      for (const [dx, dy] of NEIGHBORS) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const j = ny * width + nx;
-        if ((field[j] as number) > bestValue) {
-          bestValue = field[j] as number;
-          best = j;
-        }
-      }
-      if (best === at) break;
-      at = best;
-    }
-    return at;
-  };
-
-  const colorStep = (i: number, j: number): number => {
-    const p = i * 4;
-    const q = j * 4;
-    return Math.max(
-      Math.abs((data[p] as number) - (data[q] as number)),
-      Math.abs((data[p + 1] as number) - (data[q + 1] as number)),
-      Math.abs((data[p + 2] as number) - (data[q + 2] as number)),
-    );
-  };
   const pictureRegions = labelComponents(pictureMask, width, height, 8);
   const pCount = pictureRegions.count + 1;
   const pBorder = new Uint8Array(pCount);

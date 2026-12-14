@@ -195,4 +195,28 @@ describe('kept regions in the fixtures', () => {
     expect(lifted[2]).toBeGreaterThan((lifted[1] as number) + 40);
     expect(at(after, 620, 20).slice(0, 3)).toEqual([...DEFAULT_BG]);
   });
+
+  it('chart-sequential-scale.png: the scale keeps its order, legend and plot agree', async () => {
+    const { before, after } = await convert('chart-sequential-scale.png');
+    // Legend: 13 bands of 20 px, deepest at the top (y 60), palest at the bottom.
+    const bands = 13;
+    const legend = (image: RgbaImage, k: number) => at(image, 532, 70 + 20 * (bands - 1 - k));
+    for (let k = 1; k < bands; k++) {
+      // The original runs from light to deep...
+      expect(luminance(legend(before, k))).toBeLessThan(luminance(legend(before, k - 1)));
+      // ...and the variant from dark to light, without a single step back.
+      expect(luminance(legend(after, k))).toBeGreaterThan(luminance(legend(after, k - 1)));
+    }
+    // The palest band is close to the page, the deepest is clearly lit.
+    expect(contrast(legend(after, 0), DEFAULT_BG)).toBeLessThan(1.5);
+    expect(contrast(legend(after, bands - 1), DEFAULT_BG)).toBeGreaterThan(5);
+    // A band of the plot has the color of the same band in the legend
+    // (bands 6 and up lie inside the frame above the center).
+    for (let k = 6; k < bands; k++) {
+      const ry = Math.round(200 * (1 - k / bands));
+      expect(at(after, 260, 190 - ry + 6)).toEqual(legend(after, k));
+    }
+    // Nothing of the scale is frozen: every pixel of the legend changed.
+    expect(changed(before, after, [522, 62, 20, 256])).toBe(20 * 256);
+  });
 });
