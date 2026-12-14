@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# local-only working notes and review artifacts (not part of the published repo)
+notes/
+
+# third-party README images downloaded for local evaluation only; never commit
+corpus/
+
+# generated previews
+darkreadme-preview.html
