@@ -4,10 +4,15 @@
 // Repositories are never cloned. Nothing downloaded here may be committed.
 //
 // Usage: npm run corpus            (needs network access; the tool itself never does)
+//        npm run corpus -- --fresh download everything again
+//
+// A run keeps what an earlier run downloaded (corpus/manifest.json says what
+// that was) and only fetches what is missing, so the images that earlier
+// evaluation rounds looked at stay byte-identical.
 //
 // Limits: 5 MB per image, 40 images per repository, 150 MB in total.
 
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findImageReferences } from '../dist/index.js';
@@ -18,7 +23,8 @@ const MAX_IMAGES_PER_REPO = 40;
 const MAX_TOTAL_BYTES = 150 * 1024 * 1024;
 const TARGET_REPOS = 32;
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|webp|gif|svg)$/i;
-const HEADERS = { 'User-Agent': 'darkreadme-corpus-fetch' };
+const TARGET_ADDITIONS = 15;
+const HEADERS = { 'User-Agent': 'corpus-fetch' };
 
 // Candidates by the kind of image their README is known or expected to use.
 // The script keeps the first TARGET_REPOS that actually reference local
@@ -108,6 +114,57 @@ const CANDIDATES = {
     'sveltejs/svelte',
     'withastro/astro',
     'supabase/supabase',
+  ],
+};
+
+// Round 2A additions, chosen for the kinds of image the selective engine has
+// to get right. The first TARGET_ADDITIONS that work out are kept.
+const ADDITIONS = {
+  'light-ui': [
+    'laurent22/joplin',
+    'spyder-ide/spyder',
+    'jupyter/notebook',
+    'marktext/marktext',
+    'gradio-app/gradio',
+    'tldraw/tldraw',
+    'kubernetes/minikube',
+    'go-gitea/gitea',
+    'jupyterlab/jupyterlab',
+  ],
+  'charts-2': [
+    'facebook/zstd',
+    'microsoft/mimalloc',
+    'ibireme/yyjson',
+    'simdutf/simdutf',
+    'karpathy/micrograd',
+    'questdb/questdb',
+    'google/highway',
+    'fastfloat/fast_float',
+  ],
+  'logos-dark-text': [
+    'grafana/loki',
+    'thanos-io/thanos',
+    'kubernetes-sigs/kind',
+    'koajs/koa',
+    'grafana/grafana',
+    'aquasecurity/trivy',
+    'goharbor/harbor',
+    'pingcap/tidb',
+    'rook/rook',
+    'nats-io/nats-server',
+    'cortexproject/cortex',
+    'typesense/typesense',
+  ],
+  'photo-and-text': [
+    'google-research/vision_transformer',
+    'facebookresearch/detr',
+    'microsoft/Swin-Transformer',
+    'CompVis/latent-diffusion',
+    'lucidrains/vit-pytorch',
+    'CompVis/taming-transformers',
+    'lucidrains/denoising-diffusion-pytorch',
+    'karpathy/llama2.c',
+    'salesforce/LAVIS',
   ],
 };
 
@@ -210,27 +267,25 @@ async function fetchRepo(repo, budget) {
   return { repo, status: 'ok', images };
 }
 
-async function main() {
-  await rm(OUT, { recursive: true, force: true });
-  await mkdir(OUT, { recursive: true });
-  const queues = Object.entries(CANDIDATES).map(([category, repos]) => ({
+/** Keep the first `target` candidates that work out, one category after another. */
+async function select(candidates, target, round, budget, manifest) {
+  const done = new Set(manifest.map((entry) => entry.repo));
+  const queues = Object.entries(candidates).map(([category, repos]) => ({
     category,
-    repos: [...repos],
+    repos: repos.filter((repo) => !done.has(repo)),
   }));
-  const budget = { used: 0 };
-  const manifest = [];
-  let kept = 0;
-  while (kept < TARGET_REPOS && queues.some((q) => q.repos.length > 0)) {
+  let kept = manifest.filter((entry) => entry.round === round && entry.status === 'ok').length;
+  while (kept < target && queues.some((q) => q.repos.length > 0)) {
     for (const queue of queues) {
-      if (kept >= TARGET_REPOS) break;
+      if (kept >= target) break;
       // Take the next candidate of this category that works out.
       while (queue.repos.length > 0) {
         const repo = queue.repos.shift();
         const result = await fetchRepo(repo, budget);
-        manifest.push({ category: queue.category, ...result });
+        manifest.push({ category: queue.category, round, ...result });
         const ok = result.images.filter((i) => i.status === 'ok').length;
         console.log(
-          `${result.status === 'ok' ? 'keep' : 'drop'}  ${queue.category.padEnd(12)} ${repo.padEnd(44)} ${result.status === 'ok' ? `${ok} images` : result.status}`,
+          `${result.status === 'ok' ? 'keep' : 'drop'}  ${queue.category.padEnd(15)} ${repo.padEnd(44)} ${result.status === 'ok' ? `${ok} images` : result.status}`,
         );
         if (result.status === 'ok') {
           kept++;
@@ -239,11 +294,36 @@ async function main() {
       }
     }
   }
+  return kept;
+}
+
+async function main() {
+  const manifestPath = join(OUT, 'manifest.json');
+  let previous = null;
+  if (!process.argv.includes('--fresh')) {
+    try {
+      previous = JSON.parse(await readFile(manifestPath, 'utf8'));
+    } catch {
+      // no earlier run
+    }
+  }
+  if (!previous) await rm(OUT, { recursive: true, force: true });
+  await mkdir(OUT, { recursive: true });
+  const budget = { used: previous?.totalBytes ?? 0 };
+  // Entries of the first corpus carry no round.
+  const manifest = (previous?.repositories ?? []).map((entry) => ({
+    ...entry,
+    round: entry.round ?? '1',
+  }));
+  const base = await select(CANDIDATES, TARGET_REPOS, '1', budget, manifest);
+  const added = await select(ADDITIONS, TARGET_ADDITIONS, '2a', budget, manifest);
   await writeFile(
-    join(OUT, 'manifest.json'),
+    manifestPath,
     JSON.stringify({ totalBytes: budget.used, repositories: manifest }, null, 2) + '\n',
   );
-  console.log(`\n${kept} repositories, ${(budget.used / 1024 / 1024).toFixed(1)} MB in ${OUT}`);
+  console.log(
+    `\n${base} + ${added} repositories, ${(budget.used / 1024 / 1024).toFixed(1)} MB in ${OUT}`,
+  );
 }
 
 await main();
