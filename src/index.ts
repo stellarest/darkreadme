@@ -26,6 +26,8 @@ export { transformSvg, rewriteSvg, looksLikeSvg } from './svg/transform.js';
 export { convertSvg, SVG_SELECTIVE, SHARED_COLOR_CONFLICT } from './svg/selective.js';
 export type { SvgConversion } from './svg/selective.js';
 export { measureContrastLoss, plannedPixels, GUARD } from './raster/guard.js';
+export { measureColorOrder, ORDER } from './raster/order.js';
+export type { ColorOrder } from './raster/order.js';
 export { SvgParseError } from './svg/tokenize.js';
 export { findImageReferences } from './discover/markdown.js';
 export type { ImageReference, CompactPicture } from './discover/markdown.js';

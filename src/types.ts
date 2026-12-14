@@ -88,6 +88,28 @@ export interface ImageMetrics {
    * images that would otherwise be converted.
    */
   contrast?: ContrastMetrics;
+  /**
+   * The order guard: the color scales of the image and whether the dark
+   * variant shows their tones in order. Measured only for images that would
+   * otherwise be converted.
+   */
+  order?: OrderMetrics;
+}
+
+/** Results of the order guard (SPEC 4.3). */
+export interface OrderMetrics {
+  /** Color ramps found: chains of similar tones lying side by side. */
+  ramps: number;
+  /** Tones of the longest ramp. */
+  steps: number;
+  /** A ramp would come out folded: neither in order nor exactly reversed. */
+  scrambled: boolean;
+  /**
+   * Set when the selective transform would have scrambled a ramp and the
+   * variant was made by the uniform color function instead (lightness
+   * inverted everywhere, nothing kept).
+   */
+  fallback?: 'uniform';
 }
 
 /** How an SVG would be converted (SPEC 4.3, "SVG images"). */

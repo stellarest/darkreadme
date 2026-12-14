@@ -5,7 +5,8 @@
 
 import sharp from 'sharp';
 import { createBaseMapping, type BaseMapping } from '../color/base.js';
-import type { DarkTransform } from '../color/transform.js';
+import type { DarkTransform, Rgb8 } from '../color/transform.js';
+import { measureColorOrder, unorderedPixels, type ColorOrder } from './order.js';
 import { decodeRgba, type RgbaImage } from './pixels.js';
 import { isLossy, probeRaster, type RasterInfo } from './probe.js';
 import { analyzeRegions, type RegionPlan } from './regions.js';
@@ -95,6 +96,46 @@ export function transformPixelsSelective(
     data[p + 2] = out & 255;
   }
   return plan;
+}
+
+/** The light page an image was made for. */
+export const LIGHT_PAGE: Rgb8 = [255, 255, 255];
+
+export interface PixelConversion {
+  /** The dark variant; the input is not touched. */
+  image: RgbaImage;
+  /**
+   * `selective`: the plan was applied. `uniform`: the selective result would
+   * have scrambled a color scale, and every pixel went through the uniform
+   * color function instead, which inverts lightness and keeps nothing.
+   */
+  engine: 'selective' | 'uniform';
+  /** The color ramps of the input and whether `image` shows them in order. */
+  order: ColorOrder;
+}
+
+/**
+ * The dark variant of decoded pixels, with the order guard (SPEC 4.3): the
+ * selective transform first; when it would fold a color scale (part kept,
+ * part mapped) and the image holds no picture, the uniform color function,
+ * provided that one keeps the order. Otherwise the selective result is
+ * returned with `order.scrambled` set, and the classifier skips the image.
+ */
+export function convertPixels(
+  before: RgbaImage,
+  transform: DarkTransform,
+  base: BaseMapping,
+  plan: RegionPlan,
+): PixelConversion {
+  const image = { ...before, data: Buffer.from(before.data) };
+  transformPixelsSelective(image, base, plan);
+  const order = measureColorOrder(before, image, LIGHT_PAGE, base.bg, unorderedPixels(plan));
+  if (!order.scrambled || plan.stats.pictures > 0) return { image, engine: 'selective', order };
+  const uniform = { ...before, data: Buffer.from(before.data) };
+  transformPixels(uniform, transform);
+  const inverted = measureColorOrder(before, uniform, LIGHT_PAGE, base.bg);
+  if (inverted.scrambled) return { image, engine: 'selective', order };
+  return { image: uniform, engine: 'uniform', order: inverted };
 }
 
 function countColors(data: Buffer, limit: number): number {
@@ -193,7 +234,9 @@ export async function encodeRaster(
 
 export interface RasterOptions {
   /**
-   * `selective` (default): the v2 engine, base mapping plus kept regions.
+   * `selective` (default): the v2 engine, base mapping plus kept regions; it
+   * falls back to the uniform function by itself when it would scramble a
+   * color scale (see `convertPixels`).
    * `uniform`: the v1 engine, every pixel through the v1 color function.
    */
   engine?: 'selective' | 'uniform';
@@ -215,15 +258,15 @@ export async function transformRaster(
     throw new UnsupportedImageError(`unsupported raster format: ${info.format}`);
   }
   if (info.animated) throw new UnsupportedImageError('animated images are not supported');
-  const image = await decodeRgba(input);
+  let image = await decodeRgba(input);
   if (options.engine === 'uniform') transformPixels(image, transform);
   else {
     const base = createBaseMapping({ bg: transform.options.bg, fg: transform.options.fg });
-    transformPixelsSelective(
-      image,
-      base,
-      analyzeRegions(image, base, { shadows: options.shadows ?? true, lossy: isLossy(info) }),
-    );
+    const plan = analyzeRegions(image, base, {
+      shadows: options.shadows ?? true,
+      lossy: isLossy(info),
+    });
+    image = convertPixels(image, transform, base, plan).image;
   }
   const data = await encodeRaster(image, info, input.length);
   return {

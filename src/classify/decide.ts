@@ -95,6 +95,16 @@ export function decide(m: ImageMetrics): Classification {
     // would change, and that could not be split per element: part of the mark
     // would change with the rest. Leaving the image alone is better.
     if (m.svg?.conflict) return skip('uncertain', c, m.svg.conflict);
+    // The order guard: the tones of a color scale (heatmap cells, a legend)
+    // would come out folded, so that a middle value reads as the highest.
+    // Data that reads wrong is the worst a variant can do.
+    if (m.order?.scrambled) {
+      return skip(
+        'uncertain',
+        0.9,
+        'would scramble a color scale: its tones would not keep their order',
+      );
+    }
     // The contrast guard: the variant was made and compared with the original.
     // Text or lines that would not be visible any more are worse than no
     // dark variant at all.
@@ -106,11 +116,18 @@ export function decide(m: ImageMetrics): Classification {
         `would lose contrast: ${Math.round(lost * 100)}% of the text and line edges would not be visible`,
       );
     }
+    // A scale that the selective transform would fold was converted by
+    // inverting lightness everywhere instead; say so.
+    const how =
+      m.order?.fallback === 'uniform'
+        ? 'color scale: lightness inverted throughout, no colors kept'
+        : undefined;
+    const said = detail && how ? `${detail}; ${how}` : (detail ?? how);
     return {
       decision: 'convert',
       reason,
       confidence: c,
-      ...(detail ? { detail } : {}),
+      ...(said ? { detail: said } : {}),
       metrics: m,
     };
   };

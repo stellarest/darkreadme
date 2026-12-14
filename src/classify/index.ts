@@ -10,12 +10,14 @@ import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { isLossy, probeRaster } from '../raster/probe.js';
 import { distanceTo } from '../raster/morph.js';
 import { analyzeRegions, type RegionPlan } from '../raster/regions.js';
+import type { ColorOrder } from '../raster/order.js';
 import {
+  convertPixels,
   encodeRaster,
+  LIGHT_PAGE,
   RASTER_OUTPUT_FORMATS,
-  transformPixelsSelective,
 } from '../raster/transform.js';
-import { convertSvg } from '../svg/selective.js';
+import { convertSvgUnguarded, guardSvgOrder } from '../svg/selective.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg } from '../svg/transform.js';
 import type { Classification, ImageMetrics } from '../types.js';
@@ -46,23 +48,36 @@ export interface ClassifyOptions {
   variant?: boolean;
 }
 
-/** The light page an image was made for. */
-const LIGHT_PAGE = [255, 255, 255] as const;
+/** What the guards need to know about the dark variant of an image. */
+interface Variant {
+  image: RgbaImage;
+  /** The pixels the contrast guard has no business with. */
+  ignore?: Uint8Array;
+  /** What the order guard found. */
+  order: ColorOrder;
+  /** The uniform color function made it, because the selective transform would scramble a scale. */
+  uniform: boolean;
+}
 
 /**
  * Decide, and when the answer is to convert, look at the variant first: the
- * contrast guard may still say no. `variant` produces the pixels of the dark
- * variant and the pixels the guard has no business with.
+ * order guard and the contrast guard may still say no.
  */
 async function decideGuarded(
   metrics: ImageMetrics,
   image: RgbaImage,
-  variant: () => Promise<{ image: RgbaImage; ignore?: Uint8Array } | null>,
+  variant: () => Promise<Variant | null>,
 ): Promise<Classification> {
   const first = decide(metrics);
   if (first.decision !== 'convert') return first;
   const after = await variant();
   if (!after) return first;
+  metrics.order = {
+    ramps: after.order.ramps,
+    steps: after.order.steps,
+    scrambled: after.order.scrambled,
+    ...(after.uniform ? { fallback: 'uniform' as const } : {}),
+  };
   const loss = measureContrastLoss(image, after.image, LIGHT_PAGE, DEFAULT_BG, after.ignore);
   metrics.contrast = {
     strongEdges: loss.strongEdges,
@@ -82,9 +97,10 @@ const unsupported = (detail: string, extra: Partial<ClassifiedImage> = {}): Clas
 async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<ClassifiedImage> {
   const base = { kind: 'svg' as const, format: 'svg' };
   const text = input.toString('utf8');
+  const transform = createDarkTransform();
   let conversion;
   try {
-    conversion = await convertSvg(text, createDarkTransform());
+    conversion = await convertSvgUnguarded(text, transform);
   } catch (error) {
     if (error instanceof SvgParseError) return unsupported('unreadable: malformed SVG', base);
     throw error;
@@ -115,22 +131,27 @@ async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<Cla
   // judged by the colors alone, as it always was.
   const metrics = measure(raster.image, plan);
   metrics.svg = conversion.engine;
+  // The variant, as the guards leave it: the order guard may hand the image
+  // to the uniform function.
+  let final = conversion;
   const result = await decideGuarded(metrics, raster.image, async () => {
-    try {
-      const image =
-        conversion.variant ??
-        (await decodeRgba(Buffer.from(conversion.svg, 'utf8'), { density: raster.density }));
-      if (image.width !== raster.image.width || image.height !== raster.image.height) return null;
-      return plan ? { image, ignore: keptNeighborhood(plan) } : { image };
-    } catch {
-      return null;
-    }
+    final = await guardSvgOrder(text, transform, conversion);
+    const { variant, order } = final;
+    if (!variant || !order) return null;
+    metrics.svg = final.engine;
+    const uniform = final.engine.engine === 'uniform';
+    return {
+      image: variant,
+      order,
+      uniform: uniform && conversion.engine.engine === 'selective',
+      ...(plan && !uniform ? { ignore: keptNeighborhood(plan) } : {}),
+    };
   });
   return {
     ...result,
     ...base,
     ...(options.variant && result.decision === 'convert'
-      ? { variant: { data: Buffer.from(conversion.svg, 'utf8'), format: 'svg' } }
+      ? { variant: { data: Buffer.from(final.svg, 'utf8'), format: 'svg' } }
       : {}),
   };
 }
@@ -176,9 +197,16 @@ export async function classifyImage(
   const plan = analyzeRegions(image, mapping, { lossy: isLossy(info) });
   let after: RgbaImage | null = null;
   const result = await decideGuarded(measure(image, plan), image, async () => {
-    after = { ...image, data: Buffer.from(image.data) };
-    transformPixelsSelective(after, mapping, plan);
-    return { image: after, ignore: plannedPixels(plan) };
+    const converted = convertPixels(image, createDarkTransform(), mapping, plan);
+    after = converted.image;
+    const uniform = converted.engine === 'uniform';
+    return {
+      image: converted.image,
+      order: converted.order,
+      uniform,
+      // The uniform function changes every pixel: nothing is exempt.
+      ...(uniform ? {} : { ignore: plannedPixels(plan) }),
+    };
   });
   if (!options.variant || result.decision !== 'convert' || !after) return { ...result, ...base };
   return {

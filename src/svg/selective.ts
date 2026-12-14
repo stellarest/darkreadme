@@ -24,8 +24,10 @@
 import { createBaseMapping } from '../color/base.js';
 import type { DarkTransform } from '../color/transform.js';
 import { depthInside, distanceTo } from '../raster/morph.js';
+import { measureColorOrder, unorderedPixels, type ColorOrder } from '../raster/order.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { analyzeRegions, type RegionPlan } from '../raster/regions.js';
+import { LIGHT_PAGE } from '../raster/transform.js';
 import type { SvgEngineMetrics } from '../types.js';
 import { rasterizeSvg, type SvgRaster } from './render.js';
 import { rewriteSvg, type SvgSlot, type SvgUnsafeReason } from './transform.js';
@@ -71,7 +73,16 @@ export interface SvgConversion {
   plan?: RegionPlan;
   /** A rendering of `svg` at the size of `raster`, when one was made. */
   variant?: RgbaImage;
+  /**
+   * The order guard: the color ramps of the rendering and whether `variant`
+   * shows them in order. Present once the conversion went through
+   * `guardSvgOrder`, when both renderings could be made.
+   */
+  order?: ColorOrder;
 }
+
+/** Why the uniform function is used when the selective transform would fold a scale. */
+export const SCALE_FALLBACK = 'the selective transform would scramble a color scale';
 
 /** Marker color of a slot: unique for every slot, never black. */
 function marker(slot: number): [number, number, number] {
@@ -90,11 +101,67 @@ const MARKER_INVERSE = (() => {
 
 /**
  * Convert an SVG: selectively when the slot analysis is reliable, with the
- * uniform color function otherwise. Throws SvgParseError for malformed
- * markup; a rendering failure is not an error (the uniform function needs no
- * rendering).
+ * uniform color function otherwise, and with the order guard (SPEC 4.3) on
+ * the result. Throws SvgParseError for malformed markup; a rendering failure
+ * is not an error (the uniform function needs no rendering).
  */
 export async function convertSvg(source: string, transform: DarkTransform): Promise<SvgConversion> {
+  return guardSvgOrder(source, transform, await convertSvgUnguarded(source, transform));
+}
+
+/**
+ * The order guard for a converted SVG. Renders the result and looks for the
+ * color ramps of the original in it. When the selective transform would fold
+ * one (part kept, part mapped) and the image holds no picture, the uniform
+ * color function takes over, provided that it keeps the order. Otherwise the
+ * conversion comes back as it was, with `order.scrambled` set, and the
+ * classifier skips the image.
+ */
+export async function guardSvgOrder(
+  source: string,
+  transform: DarkTransform,
+  conversion: SvgConversion,
+): Promise<SvgConversion> {
+  const { raster, plan } = conversion;
+  if (!raster || conversion.themed || conversion.unsafe.length > 0) return conversion;
+  const variant = conversion.variant ?? (await renderLike(conversion.svg, raster));
+  if (!variant) return conversion;
+  const dark = transform.options.bg;
+  const selective = conversion.engine.engine === 'selective' && plan !== undefined;
+  const order = measureColorOrder(
+    raster.image,
+    variant,
+    LIGHT_PAGE,
+    dark,
+    selective ? unorderedPixels(plan) : undefined,
+  );
+  const guarded = { ...conversion, variant, order };
+  if (!order.scrambled || !selective || plan.stats.pictures > 0) return guarded;
+  const uniform = rewriteSvg(source, (rgb) => transform.rgb8(rgb[0], rgb[1], rgb[2]));
+  const inverted = await renderLike(uniform.svg, raster);
+  if (!inverted) return guarded;
+  const invertedOrder = measureColorOrder(raster.image, inverted, LIGHT_PAGE, dark);
+  if (invertedOrder.scrambled) return guarded;
+  return {
+    svg: uniform.svg,
+    themed: false,
+    unsafe: [],
+    engine: { ...conversion.engine, engine: 'uniform', fallback: SCALE_FALLBACK },
+    raster,
+    plan,
+    variant: inverted,
+    order: invertedOrder,
+  };
+}
+
+/**
+ * `convertSvg` without the order guard: for callers that decide first whether
+ * the image converts at all and run `guardSvgOrder` only then.
+ */
+export async function convertSvgUnguarded(
+  source: string,
+  transform: DarkTransform,
+): Promise<SvgConversion> {
   const uniform = rewriteSvg(source, (rgb) => transform.rgb8(rgb[0], rgb[1], rgb[2]));
   const used = uniform.slots.filter((slot) => slot.used).length;
   const fallback = (reason: string, extra: Partial<SvgConversion> = {}): SvgConversion => ({

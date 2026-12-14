@@ -72,7 +72,10 @@ Node.js 20 or newer. Everything runs from the repository root.
   pictures, shadows, the plan of what to keep and override), `morph.ts`
   (distance transforms and component labeling), `transform.ts` (the selective
   and the uniform per-pixel transform, and re-encoding), `guard.ts` (the
-  contrast guard: the share of strong text and line edges a variant loses).
+  contrast guard: the share of strong text and line edges a variant loses),
+  `order.ts` (the order guard: the color scales of an image and whether a
+  variant shows their tones in order; `convertPixels` in `transform.ts` falls
+  back to the uniform function when the selective transform would fold one).
 - `src/svg/` — `tokenize.ts` (offset-preserving XML tokenizer), `css.ts`
   (declaration scanner), `transform.ts` (color rewriting by color slot,
   unsafe-construct detection, the v1 `transformSvg`), `render.ts`
@@ -103,8 +106,10 @@ Node.js 20 or newer. Everything runs from the repository root.
   regions pixel by pixel on fixture files; its rectangles follow the geometry
   in `scripts/make-fixtures.mjs`; `write.test.ts` runs `--write`/`--check` on
   throwaway repositories; `guard.test.ts` and `svg-selective.test.ts` cover
-  the contrast guard and the selective SVG transform). `fixtures/` — synthetic evaluation images
-  and `expected.json`, the verdict every fixture must get.
+  the contrast guard and the selective SVG transform; `order.test.ts` covers
+  the order guard and measures the lightness of every heatmap cell). `fixtures/` — synthetic evaluation images,
+  `expected.json`, the verdict every fixture must get, and `scales.json`, the
+  sample points of the cells of the heatmap fixtures (written by the generator).
 - `scripts/` — `make-fixtures.mjs`, `make-demo.mjs`, `fetch-corpus.mjs`,
   `review-sheets.mjs`, `write-corpus.mjs` (development tools; they import
   from `dist/`).
