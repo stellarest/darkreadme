@@ -47,7 +47,10 @@ Node.js 20 or newer. Everything runs from the repository root.
   run fetched is kept; `-- --fresh` downloads everything again.
 - `npm run review -- <round> [<previous round>]` — build contact sheets, zoom
   sheets, `results.json` and `summary.md` under `notes/review/<round>/` from
-  `fixtures/` and `corpus/` (default: `round-2a round-1`).
+  `fixtures/` and `corpus/` (default: `round-3a round-2a`). The sheets compare
+  with the previous round's engine, loaded from `.tmp/engine-2a/dist` for
+  `round-2a` (a build of that round's last commit; the script's header shows
+  how to make it) or from the folder named by `DARKREADME_PREVIOUS_ENGINE`.
 - `npm run write-corpus -- [<round>]` — copy every corpus repository to
   `.tmp/<round>/`, run `--write` twice and `--check`, and write README diffs,
   `results.json` and `summary.md` under `notes/review/<round>/` (default
@@ -63,13 +66,19 @@ Node.js 20 or newer. Everything runs from the repository root.
   8-bit sRGB RGBA), `regions.ts` (region analysis: kept vivid fills and
   pictures, shadows, the plan of what to keep and override), `morph.ts`
   (distance transforms and component labeling), `transform.ts` (the selective
-  and the uniform per-pixel transform, and re-encoding).
+  and the uniform per-pixel transform, and re-encoding), `guard.ts` (the
+  contrast guard: the share of strong text and line edges a variant loses).
 - `src/svg/` — `tokenize.ts` (offset-preserving XML tokenizer), `css.ts`
-  (declaration scanner), `transform.ts` (color rewriting, unsafe-construct
-  detection).
+  (declaration scanner), `transform.ts` (color rewriting by color slot,
+  unsafe-construct detection, the v1 `transformSvg`), `render.ts`
+  (rasterizing an SVG for measurement), `selective.ts` (`convertSvg`: the
+  selective transform, which renders the image, runs the raster region
+  analysis, finds each color slot with a marker rendering and keeps or maps
+  it; falls back to the v1 function when the mapping is unreliable).
 - `src/classify/` — `metrics.ts` (pixel measurements, with the region
-  analysis for rasters), `decide.ts` (decision rules and thresholds),
-  `index.ts` (file-level entry point).
+  analysis for rasters and selectively converted SVGs), `decide.ts` (decision
+  rules and thresholds), `index.ts` (file-level entry point; builds the
+  variant of every image that would convert and runs the contrast guard).
 - `src/discover/` — `markdown.ts` (image references with source offsets,
   darkreadme's own `<picture>` shape), `html.ts` (small HTML tag tokenizer),
   `resolve.ts` (src to file, repository root, author-made dark variants).
@@ -87,7 +96,8 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `test/` — vitest suites, one per area (`fixtures-kept.test.ts` checks kept
   regions pixel by pixel on fixture files; its rectangles follow the geometry
   in `scripts/make-fixtures.mjs`; `write.test.ts` runs `--write`/`--check` on
-  throwaway repositories). `fixtures/` — synthetic evaluation images
+  throwaway repositories; `guard.test.ts` and `svg-selective.test.ts` cover
+  the contrast guard and the selective SVG transform). `fixtures/` — synthetic evaluation images
   and `expected.json`, the verdict every fixture must get.
 - `scripts/` — `make-fixtures.mjs`, `fetch-corpus.mjs`, `review-sheets.mjs`,
   `write-corpus.mjs` (development tools; they import from `dist/`).
