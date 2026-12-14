@@ -67,6 +67,8 @@ export const REGION = {
    */
   pictureBoxSide: 0.5,
   pictureBoxArea: 0.9,
+  /** ...or, whatever its sides, fills this share of the box. */
+  pictureBoxFull: 0.95,
   /** Smallest solid object that can be a picture. */
   pictureArea: 256,
   /** A picture has a point this far from its outline: no text stroke does. */
@@ -774,13 +776,19 @@ export function analyzeRegions(
           hull++;
       }
     }
+    // One whose closed shape fills nearly all of the box is a rectangle even
+    // when a light area (a white sky) takes most of one side.
     const box =
-      hull >= w * h * REGION.pictureBoxArea &&
-      Math.min(onTop, onBottom) >= w * REGION.pictureBoxSide &&
-      Math.min(onLeft, onRight) >= h * REGION.pictureBoxSide;
-    // Otherwise a bay of bare paper that is open to the outside is the page
-    // showing between the parts of a drawing (the gap beside the stand of a
-    // monitor), not a light area of the picture: it is left out.
+      hull >= w * h * REGION.pictureBoxFull ||
+      (hull >= w * h * REGION.pictureBoxArea &&
+        Math.min(onTop, onBottom) >= w * REGION.pictureBoxSide &&
+        Math.min(onLeft, onRight) >= h * REGION.pictureBoxSide);
+    // Otherwise, in a smooth picture (a drawing, clip art), a bay of bare
+    // paper that is open to the outside is the page showing between its parts
+    // (the gap beside the stand of a monitor): it is left out. A textured
+    // picture (a photo, a painting) keeps its bays: a white sky at the edge of
+    // a painting is part of it, and a photo is never converted in part.
+    const smooth = (oTexture[l] as number) < (objects.areas[l] as number) * REGION.pictureTexture;
     const closed = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -792,7 +800,7 @@ export function analyzeRegions(
           closed[y * w + x] = 1;
       }
     }
-    if (!box) {
+    if (!box && smooth) {
       const bare = (x: number, y: number): boolean => {
         const i = (top + y) * width + left + x;
         return (objects.labels[i] as number) !== l && (!visible[i] || isPaper(i));

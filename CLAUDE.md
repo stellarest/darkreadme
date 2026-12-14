@@ -40,30 +40,39 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `npm run fixtures` — regenerate `fixtures/` (only when a fixture changes; output
   depends on the fonts of the machine, so commit the result).
 - `npm run corpus` — download the local-only evaluation corpus into `corpus/`
-  (needs network; never commit the downloads).
-- `npm run review` — build contact sheets under `notes/review/` from `fixtures/`
-  and `corpus/`.
+  (needs network; never commit the downloads). Incremental: what an earlier
+  run fetched is kept; `-- --fresh` downloads everything again.
+- `npm run review -- <round> [<previous round>]` — build contact sheets, zoom
+  sheets, `results.json` and `summary.md` under `notes/review/<round>/` from
+  `fixtures/` and `corpus/` (default: `round-2a round-1`).
 
 ## Layout
 
 - `src/color/` — the color engine. `oklab.ts` (sRGB/linear/OKLab math),
-  `transform.ts` (the dark-mode color function, shared by raster and SVG),
-  `css.ts` (CSS color parsing and formatting).
+  `transform.ts` (the v1 dark-mode color function: SVG, and the raster
+  `uniform` engine), `base.ts` (the v2 base color mapping of the selective
+  raster engine), `css.ts` (CSS color parsing and formatting).
 - `src/raster/` — `probe.ts` (format, size, animation), `pixels.ts` (decode to
-  8-bit sRGB RGBA), `transform.ts` (per-pixel transform and re-encode).
+  8-bit sRGB RGBA), `regions.ts` (region analysis: kept vivid fills and
+  pictures, shadows, the plan of what to keep and override), `morph.ts`
+  (distance transforms and component labeling), `transform.ts` (the selective
+  and the uniform per-pixel transform, and re-encoding).
 - `src/svg/` — `tokenize.ts` (offset-preserving XML tokenizer), `css.ts`
   (declaration scanner), `transform.ts` (color rewriting, unsafe-construct
   detection).
-- `src/classify/` — `metrics.ts` (pixel measurements), `decide.ts` (decision
-  rules and thresholds), `index.ts` (file-level entry point).
+- `src/classify/` — `metrics.ts` (pixel measurements, with the region
+  analysis for rasters), `decide.ts` (decision rules and thresholds),
+  `index.ts` (file-level entry point).
 - `src/discover/` — `markdown.ts` (image references with source offsets),
   `resolve.ts` (src to file, repository root, author-made dark variants).
 - `src/run.ts` — the dry-run pipeline. `src/report.ts`, `src/preview.ts` —
   text/JSON report and the HTML preview. `src/cli.ts` — the command line.
   `src/index.ts` — the programmatic API. `src/glob.ts`, `src/convert.ts`,
   `src/types.ts` — small shared pieces.
-- `test/` — vitest suites, one per area. `fixtures/` — synthetic evaluation
-  images and `expected.json`, the verdict every fixture must get.
+- `test/` — vitest suites, one per area (`fixtures-kept.test.ts` checks kept
+  regions pixel by pixel on fixture files; its rectangles follow the geometry
+  in `scripts/make-fixtures.mjs`). `fixtures/` — synthetic evaluation images
+  and `expected.json`, the verdict every fixture must get.
 - `scripts/` — `make-fixtures.mjs`, `fetch-corpus.mjs`, `review-sheets.mjs`
   (development tools; they import from `dist/`).
 - `corpus/` and `notes/` are git-ignored and local-only.

@@ -127,13 +127,20 @@ function rawInput(image: RgbaImage, keepAlpha: boolean) {
  * the image has at most 256 colors (verified pixel-exact, otherwise discarded),
  * else truecolor with whichever row filtering compresses better.
  */
+/** Above this many pixels the PNG encoder trades a little size for speed. */
+const LARGE_IMAGE_PIXELS = 2_000_000;
+
 async function encodePng(image: RgbaImage, keepAlpha: boolean): Promise<Buffer> {
-  const candidates: Buffer[] = [];
-  for (const adaptiveFiltering of [false, true]) {
-    candidates.push(
-      await rawInput(image, keepAlpha).png({ compressionLevel: 9, adaptiveFiltering }).toBuffer(),
-    );
-  }
+  // Adaptive filtering at the highest compression level takes seconds on a
+  // large image and gains a few percent over level 6, so large images get
+  // level 6 there. The candidates are encoded side by side.
+  const large = image.width * image.height > LARGE_IMAGE_PIXELS;
+  const candidates: Buffer[] = await Promise.all([
+    rawInput(image, keepAlpha).png({ compressionLevel: 9, adaptiveFiltering: false }).toBuffer(),
+    rawInput(image, keepAlpha)
+      .png({ compressionLevel: large ? 6 : 9, adaptiveFiltering: true })
+      .toBuffer(),
+  ]);
   const colors = countColors(image.data, 256);
   if (colors <= 256) {
     const indexed = await rawInput(image, keepAlpha)
