@@ -88,6 +88,15 @@ export function formatChanges(execution: Execution, mode: Mode): string {
     lines.push('', 'Recorded variants no Markdown file refers to (kept, not deleted):');
     for (const path of plan.unreferenced) lines.push(`  ${path}`);
   }
+  if (plan.pruned.length > 0) {
+    lines.push(
+      '',
+      mode === 'write'
+        ? 'Dropped from the record (the file is gone and no Markdown file refers to it):'
+        : 'Recorded variants that are gone and that no Markdown file refers to (--write drops them from the record):',
+    );
+    for (const entry of plan.pruned) lines.push(`  ${entry.path}`);
+  }
   if (plan.kept.length > 0) {
     lines.push('', 'darkreadme <picture> left as it is, the image is now skipped:');
     for (const k of plan.kept) lines.push(`  ${k.file}:${k.line}: ${k.image} (${k.reason})`);
@@ -155,6 +164,7 @@ export function formatJson(
       })),
     })),
     unreferenced: execution.plan.unreferenced,
+    pruned: execution.plan.pruned.map((entry) => entry.path),
     kept: execution.plan.kept,
     problems: execution.plan.problems,
     pending: execution.pending,

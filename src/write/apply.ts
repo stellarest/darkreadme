@@ -42,13 +42,15 @@ export interface ApplyResult {
   generated: string[];
   rewritten: { file: string; references: number }[];
   records: string[];
+  /** Entries dropped from the generation record (variant paths). */
+  pruned: string[];
   errors: string[];
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function applyPlan(plan: Plan, context: ApplyContext): Promise<ApplyResult> {
-  const result: ApplyResult = { generated: [], rewritten: [], records: [], errors: [] };
+  const result: ApplyResult = { generated: [], rewritten: [], records: [], pruned: [], errors: [] };
   const failed = new Set<string>();
   const changedRoots = new Set<string>();
 
@@ -83,6 +85,14 @@ export async function applyPlan(plan: Plan, context: ApplyContext): Promise<Appl
     }
   }
 
+  // Entries whose variant is gone and that nothing refers to any more.
+  const dropped = new Map<string, string[]>();
+  for (const entry of plan.pruned) {
+    if (!context.manifests.get(entry.root)?.manifest.variants.delete(entry.key)) continue;
+    dropped.set(entry.root, [...(dropped.get(entry.root) ?? []), entry.path]);
+    changedRoots.add(entry.root);
+  }
+
   for (const root of changedRoots) {
     const state = context.manifests.get(root);
     if (!state) continue;
@@ -93,6 +103,7 @@ export async function applyPlan(plan: Plan, context: ApplyContext): Promise<Appl
       await writeFileAtomic(root, path, text);
       state.text = text;
       result.records.push(posixRelative(context.cwd, path));
+      result.pruned.push(...(dropped.get(root) ?? []));
     } catch (error) {
       // Without the record the new variants would later pass for the author's.
       result.errors.push(`${posixRelative(context.cwd, path)}: ${message(error)}`);

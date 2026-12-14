@@ -100,6 +100,11 @@ export interface Plan {
   files: FilePlan[];
   /** Recorded variants that no processed Markdown file refers to. Never deleted. */
   unreferenced: string[];
+  /**
+   * Entries of the generation record that `--write` drops: the variant file
+   * is gone and no processed Markdown file refers to it.
+   */
+  pruned: { root: string; key: string; path: string }[];
   /** darkreadme `<picture>`s left as they are because their image is now skipped. */
   kept: { file: string; line: number; image: string; reason: string }[];
   /** References that cannot be rewritten, with the reason. */
@@ -290,10 +295,15 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
   }
 
   const unreferenced: string[] = [];
+  const pruned: Plan['pruned'] = [];
   for (const [root, manifest] of options.manifests) {
     for (const key of manifest.variants.keys()) {
-      if (!referenced.has(`${root}\0${key}`))
-        unreferenced.push(posixRelative(cwd, join(root, ...key.split('/'))));
+      if (referenced.has(`${root}\0${key}`)) continue;
+      const file = join(root, ...key.split('/'));
+      const path = posixRelative(cwd, file);
+      // Nothing is left of it but the entry: that goes too.
+      if (lstatKind(file) === null) pruned.push({ root, key, path });
+      else unreferenced.push(path);
     }
   }
 
@@ -303,6 +313,7 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
     variants: [...variants.values()],
     files: [...files.values()].filter((file) => file.edits.length > 0),
     unreferenced: unreferenced.sort(),
+    pruned: pruned.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     kept,
     problems,
   };

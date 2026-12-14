@@ -133,7 +133,7 @@ describe('findImageReferences', () => {
     ]);
   });
 
-  it('honors <!-- darkreadme-ignore --> on the same line and on the line before', () => {
+  it('honors <!-- darkreadme-ignore --> on the same line and on the nearest non-blank line before', () => {
     const md = [
       '<!-- darkreadme-ignore -->',
       '![before](a.png)',
@@ -144,15 +144,39 @@ describe('findImageReferences', () => {
       '',
       '<!-- darkreadme-ignore -->',
       '',
-      '![too far](d.png)',
+      '![after a blank line](d.png)',
       '<!--darkreadme-ignore--><img src="e.png">',
+      '',
+      '<!-- darkreadme-ignore -->',
+      '   ',
+      '',
+      '![after blank lines](f.png)',
+      '',
+      '<!-- darkreadme-ignore -->',
+      '',
+      'Some text.',
+      '',
+      '![text in between](g.png)',
     ].join('\n');
     expect(findImageReferences(md).map((r) => [r.src, r.ignored])).toEqual([
       ['a.png', true],
       ['b.png', true],
+      // The comment on the line of b.png is for b.png: it does not reach
+      // across the blank line.
       ['c.png', false],
-      ['d.png', false],
+      ['d.png', true],
       ['e.png', true],
+      ['f.png', true],
+      ['g.png', false],
+    ]);
+  });
+
+  it('applies the ignore comment as Prettier leaves it, also with CRLF', () => {
+    const md =
+      '# Title\r\n\r\n<!-- darkreadme-ignore -->\r\n\r\n![x](x.png)\r\n\r\n![y](y.png)\r\n';
+    expect(findImageReferences(md).map((r) => [r.src, r.ignored])).toEqual([
+      ['x.png', true],
+      ['y.png', false],
     ]);
   });
 

@@ -118,8 +118,8 @@ Markdown:
 A glob without a slash matches the file name at any depth, as in
 `.gitignore`: `--exclude "*.svg"`, `--include docs/diagrams/**`.
 
-To leave a single image alone, put this comment on the line before the image
-or at the end of its line:
+To leave a single image alone, put this comment before the image or at the
+end of its line:
 
 ```text
 <!-- darkreadme-ignore -->
@@ -128,9 +128,9 @@ or at the end of its line:
 ![Screenshot](docs/screenshot.png) <!-- darkreadme-ignore -->
 ```
 
-If you format Markdown with Prettier, use the second form: Prettier puts a
-blank line after a comment that stands on its own line, and then the comment
-no longer applies to the image.
+A comment on its own line applies to the image on the next line that is not
+blank, so it keeps working when a formatter such as Prettier puts a blank
+line after it.
 
 | Exit code | Meaning                                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------------- |
@@ -324,10 +324,9 @@ regenerate only what changed.
 **I don't like one of the conversions. How do I take it back?**
 Put the original image reference back in place of the `<picture>`, add a
 `<!-- darkreadme-ignore -->` comment to it (or use `--exclude`), and delete
-the `.dark` file. darkreadme does not remove a
-`<picture>` it wrote, and it lists a recorded variant that no Markdown file
-refers to any more instead of deleting it; remove that entry from
-`.darkreadme.json` by hand.
+the `.dark` file. darkreadme does not remove a `<picture>` it wrote and never
+deletes an image. Once the `.dark` file is gone and no Markdown file refers
+to it, the next `--write` drops its entry from `.darkreadme.json`.
 
 **How does the README look on npm?**
 npm has no dark theme. The `<img>` inside each `<picture>` is your original

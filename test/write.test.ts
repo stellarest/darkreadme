@@ -433,6 +433,59 @@ describe('--write', () => {
     expect(snapshot(repo)).toEqual(before);
   });
 
+  it('drops a record entry whose variant is gone and that nothing refers to', async () => {
+    const repo = makeRepo({
+      'README.md': '![Flow](docs/flow.png)\n![Chart](docs/chart.png)\n',
+      'docs/flow.png': '@flowchart-white.png',
+      'docs/chart.png': '@chart-series.png',
+    });
+    await cli(repo, '--write');
+    expect([...manifestOf(repo).keys()]).toEqual(['docs/chart.dark.png', 'docs/flow.dark.png']);
+    // The author takes the chart back: reference, image and variant.
+    writeFileSync(join(repo, 'README.md'), read(repo, 'README.md').split('\n')[0] + '\n');
+    unlinkSync(join(repo, 'docs/chart.png'));
+    unlinkSync(join(repo, 'docs/chart.dark.png'));
+
+    // The dry run and --check say so and change nothing; --check still passes.
+    const before = snapshot(repo);
+    const dry = await cli(repo);
+    expect(dry.out).toContain(
+      'Recorded variants that are gone and that no Markdown file refers to (--write drops them from the record):\n  docs/chart.dark.png',
+    );
+    expect((await cli(repo, '--check')).code).toBe(0);
+    expect(snapshot(repo)).toEqual(before);
+
+    const written = await cli(repo, '--write');
+    expect(written.code).toBe(0);
+    expect(written.out).toContain(
+      'Dropped from the record (the file is gone and no Markdown file refers to it):\n  docs/chart.dark.png',
+    );
+    expect(written.out).toContain(`updated ${MANIFEST_FILE}`);
+    expect([...manifestOf(repo).keys()]).toEqual(['docs/flow.dark.png']);
+    // Nothing else changed, and the next run has nothing to do.
+    const after = snapshot(repo);
+    expect([...after.keys()].filter((k) => after.get(k) !== before.get(k))).toEqual([
+      MANIFEST_FILE,
+    ]);
+    const again = await cli(repo, '--write');
+    expect(again.out).toContain('Nothing to write');
+    expect(again.out).not.toContain('Dropped');
+    expect(snapshot(repo)).toEqual(after);
+  });
+
+  it('keeps the record entry of a missing variant that is still referenced, and regenerates it', async () => {
+    const repo = makeRepo({
+      'README.md': '![Flow](docs/flow.png)\n',
+      'docs/flow.png': '@flowchart-white.png',
+    });
+    await cli(repo, '--write');
+    const before = snapshot(repo);
+    unlinkSync(join(repo, 'docs/flow.dark.png'));
+    const { out } = await cli(repo, '--write');
+    expect(out).not.toContain('Dropped');
+    expect(snapshot(repo)).toEqual(before);
+  });
+
   it('regenerates for other colors, but not for another engine version without --refresh', async () => {
     const repo = makeRepo({
       'README.md': '![Flow](docs/flow.png)\n',
