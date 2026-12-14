@@ -101,9 +101,29 @@ export function buildImg(src: string, alt: string, title: string | null): string
   return `<img src="${escapeAttribute(normalizeUrl(src))}" alt="${escapeAttribute(alt)}"${titleAttr}>`;
 }
 
-/** The single-line `<picture>` darkreadme writes. `darkUrl` is already srcset-encoded. */
-export function buildPicture(darkUrl: string, img: string): string {
-  return `${DARK_SOURCE_PREFIX}${escapeAttribute(darkUrl)}">${img}</picture>`;
+/**
+ * The `<picture>` darkreadme writes. `darkUrl` is already srcset-encoded.
+ * With `blockBreak` (a line ending plus the container prefix of the next
+ * line), `<picture>` stands alone on its line so that a line that began an
+ * HTML block still begins one.
+ */
+export function buildPicture(darkUrl: string, img: string, blockBreak = ''): string {
+  return `<picture>${blockBreak}${DARK_SOURCE_PREFIX.slice('<picture>'.length)}${escapeAttribute(darkUrl)}">${img}</picture>`;
+}
+
+/**
+ * What goes between `<picture>` and `<source>` for an `<img>` at `offset`
+ * that begins an HTML block: the line ending used there, then the line's
+ * container prefix with list markers turned into spaces and block-quote
+ * markers kept (`> - <img>` continues as `>   `).
+ */
+export function blockBreakAt(text: string, offset: number): string {
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  const prefix = text.slice(lineStart, offset).replace(/[^ \t>]/g, ' ');
+  const lineEnd = text.indexOf('\n', offset);
+  const crlf =
+    lineEnd !== -1 ? text.charAt(lineEnd - 1) === '\r' : /\r\n/.test(text) && !/[^\r]\n/.test(text);
+  return `${crlf ? '\r\n' : '\n'}${prefix}`;
 }
 
 export interface Edit {

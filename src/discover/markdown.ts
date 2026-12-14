@@ -33,12 +33,19 @@ export interface ImageReference {
   ignored: boolean;
   /** The `<img>` is the image of a `<picture>` in the shape darkreadme writes. */
   compactPicture: CompactPicture | null;
+  /**
+   * The `<img>` begins an HTML block (CommonMark type 7: the tag alone on its
+   * line). A replacement must begin the block the same way, or the block
+   * turns into a paragraph and its other lines are read as Markdown.
+   */
+  startsHtmlBlock: boolean;
 }
 
 /**
- * The exact single-line `<picture>` darkreadme writes (SPEC 4.4). Only a
- * picture of exactly this shape can be darkreadme's own; whether it is, the
- * caller decides from where its `srcset` points.
+ * The exact `<picture>` darkreadme writes (SPEC 4.4): one line, or, when it
+ * begins an HTML block, `<picture>` alone on the first line and the rest on
+ * the next. Only a picture of exactly this shape can be darkreadme's own;
+ * whether it is, the caller decides from where its `srcset` points.
  */
 export interface CompactPicture {
   /** Offsets of the whole `<picture>...</picture>`. */
@@ -56,8 +63,12 @@ function matchCompactPicture(
   markdown: string,
   at: number,
 ): (CompactPicture & { imgStart: number }) | null {
-  if (!markdown.startsWith(DARK_SOURCE_PREFIX, at)) return null;
-  const source = readTag(markdown, at + '<picture>'.length);
+  if (!markdown.startsWith('<picture>', at)) return null;
+  // The block form puts `<picture>` alone on its line (see startsHtmlBlock).
+  const lineBreak = /^\r?\n[ \t>]*/.exec(markdown.slice(at + 9, at + 9 + 200));
+  const sourceAt = at + 9 + (lineBreak ? lineBreak[0].length : 0);
+  if (!markdown.startsWith(DARK_SOURCE_PREFIX.slice(9), sourceAt)) return null;
+  const source = readTag(markdown, sourceAt);
   if (!source || source.type !== 'tag' || source.name !== 'source') return null;
   const srcset = attribute(source, 'srcset');
   if (
@@ -126,8 +137,14 @@ export function findImageReferences(markdown: string): ImageReference[] {
   const add = (
     ref: Omit<
       ImageReference,
-      'line' | 'column' | 'inPicture' | 'inThemedPicture' | 'ignored' | 'compactPicture'
-    >,
+      | 'line'
+      | 'column'
+      | 'inPicture'
+      | 'inThemedPicture'
+      | 'ignored'
+      | 'compactPicture'
+      | 'startsHtmlBlock'
+    > & { startsHtmlBlock?: boolean },
   ) => {
     const line = lineOf(ref.start);
     const picture = pictures[pictures.length - 1];
@@ -144,12 +161,13 @@ export function findImageReferences(markdown: string): ImageReference[] {
       inThemedPicture: false,
       ignored: false,
       compactPicture,
+      startsHtmlBlock: ref.startsHtmlBlock ?? false,
     };
     if (picture) picture.images.push(full);
     references.push(full);
   };
 
-  const scanHtml = (start: number, end: number) => {
+  const scanHtml = (start: number, end: number, block: boolean) => {
     for (const token of tokenizeHtml(markdown, start, end)) {
       if (token.type === 'comment') {
         if (/^\s*darkreadme-ignore\s*$/.test(token.body)) ignoreLines.add(lineOf(token.end - 1));
@@ -182,15 +200,18 @@ export function findImageReferences(markdown: string): ImageReference[] {
           start: token.start,
           end: token.end,
           definition: null,
+          startsHtmlBlock: block && /^[ \t]*$/.test(markdown.slice(start, token.start)),
         });
       }
     }
   };
 
-  const visit = (node: Nodes) => {
+  // Containers whose `html` children are HTML blocks, not inline HTML.
+  const FLOW = new Set(['root', 'blockquote', 'listItem', 'footnoteDefinition']);
+  const visit = (node: Nodes, parent: Nodes | null) => {
     const position = node.position;
     if (node.type === 'html' && position) {
-      scanHtml(offset(position.start), offset(position.end));
+      scanHtml(offset(position.start), offset(position.end), FLOW.has(parent?.type ?? 'root'));
     } else if (node.type === 'image' && position) {
       add({
         kind: 'markdown',
@@ -218,9 +239,9 @@ export function findImageReferences(markdown: string): ImageReference[] {
         });
       }
     }
-    if ('children' in node) for (const child of node.children) visit(child);
+    if ('children' in node) for (const child of node.children) visit(child, node);
   };
-  visit(tree);
+  visit(tree, null);
   // A <picture> left open at the end of the document still themes its images.
   for (const open of pictures)
     if (open.themed) for (const image of open.images) image.inThemedPicture = true;

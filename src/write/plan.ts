@@ -18,6 +18,7 @@ import {
   type VariantSettings,
 } from './manifest.js';
 import {
+  blockBreakAt,
   buildImg,
   buildPicture,
   escapeAttribute,
@@ -250,7 +251,11 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
         ...common,
         start: ref.start,
         end: ref.end,
-        text: buildPicture(srcset, img),
+        text: buildPicture(
+          srcset,
+          img,
+          ref.startsHtmlBlock ? blockBreakAt(file.text, ref.start) : '',
+        ),
         kind: 'wrap',
       });
     }

@@ -65,6 +65,8 @@ export interface ReferenceReport {
    * to the author-made variant it adopted.
    */
   picture?: CompactPicture;
+  /** The `<img>` begins an HTML block (see ImageReference.startsHtmlBlock). */
+  startsHtmlBlock?: true;
 }
 
 export interface ImageReport {
@@ -249,6 +251,7 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
         reason,
         ...(detail ? { detail } : {}),
         ...(picture ? { picture } : {}),
+        ...(ref.startsHtmlBlock ? { startsHtmlBlock: true as const } : {}),
       });
     }
   }

@@ -1,8 +1,11 @@
+import { micromark } from 'micromark';
+import { gfm, gfmHtml } from 'micromark-extension-gfm';
 import { describe, expect, it } from 'vitest';
 import { readTag, tokenizeHtml, type HtmlTag } from '../src/discover/html.js';
 import { findImageReferences } from '../src/discover/markdown.js';
 import {
   applyEdits,
+  blockBreakAt,
   buildImg,
   buildPicture,
   escapeAttribute,
@@ -107,7 +110,8 @@ describe('discovery details needed for rewriting', () => {
     expect(md.slice(p.srcsetStart, p.srcsetEnd)).toBe('a.dark.png?x=1&amp;y=2');
 
     for (const other of [
-      '<picture>\n<source media="(prefers-color-scheme: dark)" srcset="a.dark.png"><img src="a.png"></picture>',
+      '<picture> <source media="(prefers-color-scheme: dark)" srcset="a.dark.png"><img src="a.png"></picture>',
+      '<picture>\n\n<source media="(prefers-color-scheme: dark)" srcset="a.dark.png"><img src="a.png"></picture>',
       '<picture><source srcset="a.dark.png" media="(prefers-color-scheme: dark)"><img src="a.png"></picture>',
       '<picture><source media="(prefers-color-scheme: dark)" srcset="a.dark.png"><source media="(prefers-color-scheme: light)" srcset="a.png"><img src="a.png"></picture>',
       '<picture><source media="(prefers-color-scheme: dark)" srcset="a.dark.png"><img src="a.png"> </picture>',
@@ -175,12 +179,27 @@ function wrapAll(md: string): { text: string; problems: string[]; edits: Edit[] 
     return {
       start: ref.start,
       end: ref.end,
-      text: buildPicture(srcset, img),
+      text: buildPicture(srcset, img, ref.startsHtmlBlock ? blockBreakAt(md, ref.start) : ''),
       kind: 'wrap',
       srcset,
     };
   });
   return { ...rewriteMarkdown(md, edits), edits };
+}
+
+/**
+ * Render both documents (CommonMark + GFM, raw HTML kept) and compare them
+ * once the <picture>/<source> wrappers are removed and the two spellings of
+ * <img> are unified: the rewrite must not change how anything else renders.
+ */
+function expectSameRendering(before: string, after: string) {
+  const render = (md: string) =>
+    micromark(md, { allowDangerousHtml: true, extensions: [gfm()], htmlExtensions: [gfmHtml()] })
+      .replace(/<picture>\s*<source media="\(prefers-color-scheme: dark\)" srcset="[^"]*">/g, '')
+      .replace(/<\/picture>/g, '')
+      .replace(/<img ([^>]*?)\s*\/>/g, '<img $1>')
+      .replace(/&#124;/g, '|');
+  expect(render(after)).toBe(render(before));
 }
 
 /** Text outside the edited ranges must be unchanged, byte for byte. */
@@ -215,6 +234,10 @@ describe('rewriteMarkdown', () => {
     ['HTML img in a link', '<a href="https://x.test"><img src="docs/arch.png"/></a>'],
     ['query and fragment', '![a](logo.png?raw=true)'],
     ['Korean, spaces, commas', '![a](<그림/a b,c.png>)'],
+    ['HTML img beginning an HTML block', '<img src="docs/arch.png"/>\n*not emphasis*\n\nText'],
+    ['HTML img in a block quote block', '> <img src="docs/arch.png">\n> *raw*\n'],
+    ['HTML img in a list item block', '- <img src="docs/arch.png">\n  *raw*\n'],
+    ['indented HTML img block', '   <img src="docs/arch.png" width="70%" />\n'],
   ] as const;
 
   for (const [name, md] of FORMS) {
@@ -235,8 +258,51 @@ describe('rewriteMarkdown', () => {
       expect(ref.alt).toBe(before[0]!.alt);
       // a second pass finds nothing left to wrap outside a <picture>
       expect(after.every((r) => r.inPicture)).toBe(true);
+      expectSameRendering(md, text);
     });
   }
+
+  it('keeps an HTML block an HTML block: <picture> alone on the first line', () => {
+    const md =
+      'Intro.\n\n<img width="90%" src="a.svg"/>\n<img width="90%" src="b.svg"/>\n\nAfter.\n';
+    const { text, problems } = wrapAll(md);
+    expect(problems).toEqual([]);
+    expect(text).toBe(
+      'Intro.\n\n<picture>\n<source media="(prefers-color-scheme: dark)" srcset="a.dark.svg"><img width="90%" src="a.svg"/></picture>\n' +
+        '<picture><source media="(prefers-color-scheme: dark)" srcset="b.dark.svg"><img width="90%" src="b.svg"/></picture>\n\nAfter.\n',
+    );
+    expectSameRendering(md, text);
+    // and it is recognized as darkreadme's own on the next run
+    expect(findImageReferences(text).map((r) => r.compactPicture?.srcset)).toEqual([
+      'a.dark.svg',
+      'b.dark.svg',
+    ]);
+  });
+
+  it('continues a block quote or list item on the second line, with its line ending', () => {
+    expect(blockBreakAt('> - <img src=x>\n', 4)).toBe('\n>   ');
+    expect(blockBreakAt('1. <img src=x>\r\nmore', 3)).toBe('\r\n   ');
+    expect(blockBreakAt('a\r\n<img src=x>', 3)).toBe('\r\n');
+    expect(blockBreakAt('a\n<img src=x>', 2)).toBe('\n');
+    const md = '# T\r\n\r\n> <img src="a.png">\r\n> raw\r\n';
+    const { text } = wrapAll(md);
+    expect(text).toBe(
+      '# T\r\n\r\n> <picture>\r\n> <source media="(prefers-color-scheme: dark)" srcset="a.dark.png"><img src="a.png"></picture>\r\n> raw\r\n',
+    );
+    expectSameRendering(md, text);
+  });
+
+  it('marks only an <img> that begins an HTML block', () => {
+    const refs = findImageReferences(
+      '<img src="a.png">\n<img src="b.png">\n\nText <img src="c.png">\n\n<p><img src="d.png"></p>\n',
+    );
+    expect(refs.map((r) => [r.src, r.startsHtmlBlock])).toEqual([
+      ['a.png', true],
+      ['b.png', false],
+      ['c.png', false],
+      ['d.png', false],
+    ]);
+  });
 
   it('keeps the reference definition of a reference-style image', () => {
     const { text } = wrapAll('![Arch][arch]\n\n[arch]: docs/arch.png "T"\n');

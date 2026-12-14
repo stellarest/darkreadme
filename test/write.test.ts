@@ -260,7 +260,8 @@ describe('--write', () => {
     });
     await cli(repo, '--write');
     expect(read(repo, 'README.md')).toBe(
-      '<picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png?raw=true"><img src="docs/logo-light.png?raw=true" width="100"></picture>\n',
+      // the <img> begins an HTML block, so <picture> stands alone on its line
+      '<picture>\n<source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png?raw=true"><img src="docs/logo-light.png?raw=true" width="100"></picture>\n',
     );
   });
 
@@ -314,7 +315,9 @@ describe('--write', () => {
     const after = read(repo, 'README.md');
     expect(after.startsWith('﻿# T\r\n\r\nSee <picture>')).toBe(true);
     expect(after.endsWith('</picture>')).toBe(true);
-    expect(after.split('\r\n')).toHaveLength(text.split('\r\n').length);
+    // one more line: the last <img> begins an HTML block, so <picture> gets a line of its own
+    expect(after.split('\r\n')).toHaveLength(text.split('\r\n').length + 1);
+    expect(after).toContain('\r\n<picture>\r\n<source ');
     expect(after.replace(/\r\n/g, '')).not.toContain('\n');
     if (process.platform !== 'win32')
       expect(statSync(join(repo, 'README.md')).mode & 0o777).toBe(0o640);
@@ -362,6 +365,23 @@ describe('--write', () => {
         '<picture><source media="(prefers-color-scheme: dark)" srcset="/docs/flow.dark.png"><img src="/docs/flow.png" alt="Root"></picture>\n',
     );
     expect([...manifestOf(repo).keys()]).toEqual(['docs/flow.dark.png']);
+  });
+
+  it('keeps an <img> that begins an HTML block inside an HTML block, idempotently', async () => {
+    const repo = makeRepo({
+      'README.md':
+        '<img src="docs/flow.png" width="70%" />\n*stays raw*\n\n> <img src="docs/flow.png">\n',
+      'docs/flow.png': '@flowchart-white.png',
+    });
+    await cli(repo, '--write');
+    expect(read(repo, 'README.md')).toBe(
+      '<picture>\n<source media="(prefers-color-scheme: dark)" srcset="docs/flow.dark.png"><img src="docs/flow.png" width="70%" /></picture>\n*stays raw*\n\n' +
+        '> <picture>\n> <source media="(prefers-color-scheme: dark)" srcset="docs/flow.dark.png"><img src="docs/flow.png"></picture>\n',
+    );
+    const after = snapshot(repo);
+    expect((await cli(repo, '--check')).code).toBe(0);
+    await cli(repo, '--write');
+    expect(snapshot(repo)).toEqual(after);
   });
 
   it('wraps nothing inside a <picture> it did not write', async () => {
