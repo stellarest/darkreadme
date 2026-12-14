@@ -10,7 +10,7 @@
         "fg": "#f0f6fc"
       },
       "tool": "0.1.0",
-      "engine": "raster-selective-4",
+      "engine": "raster-selective-5",
       "classified": {
         "reason": "light-background",
         "confidence": 1
@@ -25,7 +25,7 @@
         "fg": "#f0f6fc"
       },
       "tool": "0.1.0",
-      "engine": "raster-selective-4",
+      "engine": "raster-selective-5",
       "classified": {
         "reason": "light-background",
         "confidence": 1
@@ -40,7 +40,7 @@
         "fg": "#f0f6fc"
       },
       "tool": "0.1.0",
-      "engine": "raster-selective-4",
+      "engine": "raster-selective-5",
       "classified": {
         "reason": "dark-on-transparent",
         "confidence": 1
