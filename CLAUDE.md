@@ -29,8 +29,41 @@ follow it. It defines how work rounds are assigned and reported.
 
 ## Commands
 
-_To be filled in once the scaffolding exists (install, build, test, lint, run)._
+Node.js 20 or newer. Everything runs from the repository root.
+
+- `npm install` — install dependencies (local only).
+- `npm run build` — compile `src/` to `dist/` with `tsc`.
+- `npm test` — run the vitest suite (`test/**/*.test.ts`); no build needed.
+- `npm run lint` — ESLint plus a Prettier check. `npm run format` fixes formatting.
+- `npm run typecheck` — type-check `src/` and `test/` without emitting.
+- `node dist/cli.js [paths...]` — run the CLI after a build (dry run only for now).
+- `npm run fixtures` — regenerate `fixtures/` (only when a fixture changes; output
+  depends on the fonts of the machine, so commit the result).
+- `npm run corpus` — download the local-only evaluation corpus into `corpus/`
+  (needs network; never commit the downloads).
+- `npm run review` — build contact sheets under `notes/review/` from `fixtures/`
+  and `corpus/`.
 
 ## Layout
 
-_To be filled in once the scaffolding exists._
+- `src/color/` — the color engine. `oklab.ts` (sRGB/linear/OKLab math),
+  `transform.ts` (the dark-mode color function, shared by raster and SVG),
+  `css.ts` (CSS color parsing and formatting).
+- `src/raster/` — `probe.ts` (format, size, animation), `pixels.ts` (decode to
+  8-bit sRGB RGBA), `transform.ts` (per-pixel transform and re-encode).
+- `src/svg/` — `tokenize.ts` (offset-preserving XML tokenizer), `css.ts`
+  (declaration scanner), `transform.ts` (color rewriting, unsafe-construct
+  detection).
+- `src/classify/` — `metrics.ts` (pixel measurements), `decide.ts` (decision
+  rules and thresholds), `index.ts` (file-level entry point).
+- `src/discover/` — `markdown.ts` (image references with source offsets),
+  `resolve.ts` (src to file, repository root, author-made dark variants).
+- `src/run.ts` — the dry-run pipeline. `src/report.ts`, `src/preview.ts` —
+  text/JSON report and the HTML preview. `src/cli.ts` — the command line.
+  `src/index.ts` — the programmatic API. `src/glob.ts`, `src/convert.ts`,
+  `src/types.ts` — small shared pieces.
+- `test/` — vitest suites, one per area. `fixtures/` — synthetic evaluation
+  images and `expected.json`, the verdict every fixture must get.
+- `scripts/` — `make-fixtures.mjs`, `fetch-corpus.mjs`, `review-sheets.mjs`
+  (development tools; they import from `dist/`).
+- `corpus/` and `notes/` are git-ignored and local-only.
