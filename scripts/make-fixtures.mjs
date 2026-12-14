@@ -362,6 +362,133 @@ function screenshotWithShadow() {
 
 // --- tiny hand-rolled encoders for formats sharp cannot write ----------------
 
+// --- round 2A: kept regions ---------------------------------------------------
+// Geometry used by test/fixtures-kept.test.ts: keep the two in step.
+
+/** Colored boxes with black text on a transparent canvas, joined by black connectors. */
+function boxesOnCanvas() {
+  const box = (x, y, fill, label) =>
+    `<rect x="${x}" y="${y}" width="150" height="64" rx="6" fill="${fill}"/>` +
+    text(x + 75, y + 38, label, { size: 16, anchor: 'middle' });
+  const line = (x1, y1, x2, y2) =>
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#000" stroke-width="2"/>`;
+  return (
+    text(40, 40, 'Request path', { size: 20, weight: 700 }) +
+    box(40, 70, '#ffd54f', 'Client') +
+    box(250, 70, '#4fc3f7', 'Gateway') +
+    box(460, 70, '#81c784', 'Service') +
+    box(250, 220, '#ff8a65', 'Cache') +
+    box(460, 220, '#ba68c8', 'Database') +
+    line(190, 102, 250, 102) +
+    line(400, 102, 460, 102) +
+    line(325, 134, 325, 220) +
+    line(535, 134, 535, 220) +
+    text(210, 96, 'TLS', { size: 12 }) +
+    text(335, 180, 'read-through', { size: 12 }) +
+    text(40, 330, 'Arrows show the direction of the first request.', { size: 13 })
+  );
+}
+
+/** A vivid mark with white faces next to a dark wordmark, on a transparent canvas. */
+function markWithWordmark() {
+  return (
+    `<rect x="16" y="14" width="80" height="80" rx="16" fill="#2f81f7"/>` +
+    `<rect x="34" y="32" width="18" height="44" fill="#ffffff"/>` +
+    `<rect x="60" y="32" width="18" height="44" fill="#ffffff"/>` +
+    `<text x="116" y="74" font-family="${FONT}" font-size="54" font-weight="700" fill="#1b1f23">acme</text>`
+  );
+}
+
+/** White paper, a photo thumbnail and a caption. */
+function photoFigure(photoHref) {
+  return (
+    `<rect width="560" height="360" fill="#ffffff"/>` +
+    text(40, 44, 'Figure 2: field test', { size: 20, weight: 700 }) +
+    `<image x="40" y="64" width="300" height="206" preserveAspectRatio="none" xlink:href="${photoHref}"/>` +
+    text(40, 296, 'The test site at dawn, looking east.', { size: 14 }) +
+    text(40, 318, 'Photo taken before the sensors were installed.', { size: 12, fill: '#57606a' }) +
+    text(360, 90, 'Altitude: 1840 m', { size: 13 }) +
+    text(360, 112, 'Wind: 12 km/h', { size: 13 }) +
+    text(360, 134, 'Visibility: clear', { size: 13 })
+  );
+}
+
+/** A flowchart with a piece of shaded clip art (a monitor) in it. */
+function clipartDiagram() {
+  const box = (x, y, label) =>
+    `<rect x="${x}" y="${y}" width="130" height="50" rx="8" fill="#ffffff" stroke="#000" stroke-width="2"/>` +
+    text(x + 65, y + 31, label, { size: 15, anchor: 'middle' });
+  return (
+    `<defs>` +
+    `<linearGradient id="case" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8fa3c8"/><stop offset="1" stop-color="#2c3e66"/></linearGradient>` +
+    `<linearGradient id="screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9fd4a8"/><stop offset="1" stop-color="#1f6f4a"/></linearGradient>` +
+    `<linearGradient id="foot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9a66b"/><stop offset="1" stop-color="#7a5a2a"/></linearGradient>` +
+    `</defs>` +
+    `<rect width="640" height="360" fill="#ffffff"/>` +
+    text(40, 44, 'Where the request goes', { size: 20, weight: 700 }) +
+    // the clip art: 40..200 x 90..250
+    `<rect x="40" y="90" width="160" height="116" rx="8" fill="url(#case)"/>` +
+    `<rect x="54" y="104" width="132" height="88" fill="url(#screen)"/>` +
+    `<rect x="100" y="206" width="40" height="24" fill="url(#foot)"/>` +
+    `<rect x="70" y="230" width="100" height="20" rx="4" fill="url(#foot)"/>` +
+    text(120, 280, 'your laptop', { size: 13, anchor: 'middle' }) +
+    box(280, 123, 'Load balancer') +
+    box(470, 123, 'App server') +
+    `<line x1="200" y1="148" x2="280" y2="148" stroke="#000" stroke-width="2"/>` +
+    `<line x1="410" y1="148" x2="470" y2="148" stroke="#000" stroke-width="2"/>` +
+    text(240, 140, 'HTTPS', { size: 12, anchor: 'middle' })
+  );
+}
+
+/** The flowchart inside a thin colored frame: the frame must not freeze it. */
+function framedDiagram() {
+  return (
+    flowchart() +
+    `<rect x="6" y="6" width="628" height="388" rx="10" fill="none" stroke="#ff7a00" stroke-width="3"/>`
+  );
+}
+
+/** Dark vivid boxes with white text on white paper. */
+function darkBoxes() {
+  const box = (x, fill, label) =>
+    `<rect x="${x}" y="110" width="160" height="80" rx="8" fill="${fill}"/>` +
+    text(x + 80, 157, label, { size: 18, weight: 700, fill: '#ffffff', anchor: 'middle' });
+  return (
+    `<rect width="640" height="300" fill="#ffffff"/>` +
+    text(40, 56, 'Three services', { size: 22, weight: 700 }) +
+    box(40, '#1e3a8a', 'Billing') +
+    box(240, '#7f1d1d', 'Alerts') +
+    box(440, '#14532d', 'Search') +
+    text(40, 240, 'White labels on dark boxes must stay readable.', { size: 13, fill: '#57606a' })
+  );
+}
+
+/** Pure blue thin lines and text on white. */
+function blueLines() {
+  let body = `<rect width="640" height="300" fill="#ffffff"/>`;
+  body += text(40, 50, 'Pure blue on white', { size: 22, weight: 700, fill: '#0000ff' });
+  body += `<polyline points="40,240 120,180 200,210 280,120 360,150 440,90 520,130 600,70" fill="none" stroke="#0000ff" stroke-width="1.5"/>`;
+  for (let i = 0; i < 5; i++)
+    body += `<line x1="40" y1="${90 + i * 40}" x2="600" y2="${90 + i * 40}" stroke="#0000ff" stroke-width="1"/>`;
+  body += text(40, 280, 'Every line and every word here is #0000ff.', {
+    size: 14,
+    fill: '#0000ff',
+  });
+  return body;
+}
+
+/** A light UI screenshot whose photo lies flush against the right and bottom edges. */
+function screenshotPhotoAtEdge(photoHref) {
+  return (
+    `<rect width="640" height="400" fill="#ffffff"/>` +
+    `<rect width="640" height="44" fill="#f6f8fa"/><line x1="0" y1="44" x2="640" y2="44" stroke="#d0d7de"/>` +
+    text(20, 28, 'Gallery / 2024 / launch', { size: 14, weight: 600, fill: '#24292f' }) +
+    text(20, 80, 'Launch day', { size: 18, weight: 700, fill: '#24292f' }) +
+    text(20, 104, 'Scroll to see the rest.', { size: 12, fill: '#57606a' }) +
+    `<image x="340" y="200" width="300" height="200" preserveAspectRatio="none" xlink:href="${photoHref}"/>`
+  );
+}
+
 function crc32(buf) {
   let c;
   let crc = 0xffffffff;
@@ -585,6 +712,63 @@ async function main() {
   await save(
     'ui-with-photo.png',
     await render(svgDoc(720, 450, uiLight({ photoHref })))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+
+  // round 2A: kept regions, frames, lifted hues, photos at the edge
+  await save(
+    'diagram-boxes-transparent.png',
+    await render(svgDoc(650, 360, boxesOnCanvas()))
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'logo-mark-transparent.png',
+    await render(svgDoc(300, 108, markWithWordmark()))
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'figure-photo.png',
+    await render(svgDoc(560, 360, photoFigure(photoHref)))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'diagram-clipart.png',
+    await render(svgDoc(640, 360, clipartDiagram()))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'diagram-framed.png',
+    await render(svgDoc(640, 400, framedDiagram()))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'diagram-dark-boxes.png',
+    await render(svgDoc(640, 300, darkBoxes()))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'lines-blue.png',
+    await render(svgDoc(640, 300, blueLines()))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  const edgeHref = `data:image/jpeg;base64,${(await photoPixels(300, 200, 31).jpeg({ quality: 88 }).toBuffer()).toString('base64')}`;
+  await save(
+    'screenshot-photo-edge.png',
+    await render(svgDoc(640, 400, screenshotPhotoAtEdge(edgeHref)))
       .flatten({ background: '#fff' })
       .png()
       .toBuffer(),

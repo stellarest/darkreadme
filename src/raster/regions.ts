@@ -61,8 +61,12 @@ export const REGION = {
   pocketShare: 0.02,
   /** A picture filling this share of its bounding box is compact (a photo). */
   pictureCompact: 0.7,
-  /** ...and a rectangle when it lies along this share of every side of the box. */
+  /**
+   * ...and a rectangle when it lies along this share of every side of the box
+   * and, closed, fills this share of it.
+   */
   pictureBoxSide: 0.5,
+  pictureBoxArea: 0.9,
   /** Smallest solid object that can be a picture. */
   pictureArea: 256,
   /** A picture has a point this far from its outline: no text stroke does. */
@@ -760,19 +764,74 @@ export function analyzeRegions(
       if ((rowMin[y] as number) <= 1) onLeft++;
       if ((rowMax[y] as number) >= w - 2) onRight++;
     }
+    let hull = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (
+          (x >= (rowMin[y] as number) && x <= (rowMax[y] as number)) ||
+          (y >= (colMin[x] as number) && y <= (colMax[x] as number))
+        )
+          hull++;
+      }
+    }
     const box =
+      hull >= w * h * REGION.pictureBoxArea &&
       Math.min(onTop, onBottom) >= w * REGION.pictureBoxSide &&
       Math.min(onLeft, onRight) >= h * REGION.pictureBoxSide;
+    // Otherwise a bay of bare paper that is open to the outside is the page
+    // showing between the parts of a drawing (the gap beside the stand of a
+    // monitor), not a light area of the picture: it is left out.
+    const closed = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
-      const row = (top + y) * width + left;
       for (let x = 0; x < w; x++) {
         if (
           box ||
           (x >= (rowMin[y] as number) && x <= (rowMax[y] as number)) ||
           (y >= (colMin[x] as number) && y <= (colMax[x] as number))
         )
-          kind[row + x] = 2;
+          closed[y * w + x] = 1;
       }
+    }
+    if (!box) {
+      const bare = (x: number, y: number): boolean => {
+        const i = (top + y) * width + left + x;
+        return (objects.labels[i] as number) !== l && (!visible[i] || isPaper(i));
+      };
+      const stack: number[] = [];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (!closed[y * w + x] || !bare(x, y)) continue;
+          if (
+            x === 0 ||
+            y === 0 ||
+            x === w - 1 ||
+            y === h - 1 ||
+            !closed[y * w + x - 1] ||
+            !closed[y * w + x + 1] ||
+            !closed[(y - 1) * w + x] ||
+            !closed[(y + 1) * w + x]
+          ) {
+            closed[y * w + x] = 0;
+            stack.push(x, y);
+          }
+        }
+      }
+      while (stack.length > 0) {
+        const y = stack.pop() as number;
+        const x = stack.pop() as number;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + (d === 0 ? -1 : d === 1 ? 1 : 0);
+          const ny = y + (d === 2 ? -1 : d === 3 ? 1 : 0);
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          if (!closed[ny * w + nx] || !bare(nx, ny)) continue;
+          closed[ny * w + nx] = 0;
+          stack.push(nx, ny);
+        }
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const row = (top + y) * width + left;
+      for (let x = 0; x < w; x++) if (closed[y * w + x]) kind[row + x] = 2;
     }
   }
   // 4b. Vivid light fills: seed regions with a real core. Weaker pixels that

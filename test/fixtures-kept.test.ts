@@ -1,0 +1,198 @@
+// Kept regions on the fixture files, through the whole raster pipeline
+// (decode, transform, encode, decode again). The rectangles below follow the
+// geometry in scripts/make-fixtures.mjs: keep the two in step.
+import { describe, expect, it } from 'vitest';
+import { createDarkTransform, DEFAULT_BG, srgbToLinear } from '../src/color/transform.js';
+import { decodeRgba, type RgbaImage } from '../src/raster/pixels.js';
+import { transformRaster } from '../src/raster/transform.js';
+import { fixture } from './helpers.js';
+
+type Box = readonly [x: number, y: number, w: number, h: number];
+type Rgb = readonly [number, number, number];
+
+async function convert(name: string): Promise<{ before: RgbaImage; after: RgbaImage }> {
+  const bytes = await fixture(name);
+  const result = await transformRaster(bytes, createDarkTransform());
+  const before = await decodeRgba(bytes);
+  const after = await decodeRgba(result.data);
+  expect([after.width, after.height]).toEqual([before.width, before.height]);
+  return { before, after };
+}
+
+const at = (image: RgbaImage, x: number, y: number): [number, number, number, number] => {
+  const p = (y * image.width + x) * 4;
+  return [
+    image.data[p] as number,
+    image.data[p + 1] as number,
+    image.data[p + 2] as number,
+    image.data[p + 3] as number,
+  ];
+};
+
+/** Number of pixels in the box that differ in any channel, alpha included. */
+function changed(before: RgbaImage, after: RgbaImage, [x, y, w, h]: Box): number {
+  let count = 0;
+  for (let yy = y; yy < y + h; yy++) {
+    for (let xx = x; xx < x + w; xx++) {
+      const p = (yy * before.width + xx) * 4;
+      if (before.data.readUInt32LE(p) !== after.data.readUInt32LE(p)) count++;
+    }
+  }
+  return count;
+}
+
+const inset = ([x, y, w, h]: Box, by: number): Box => [x + by, y + by, w - 2 * by, h - 2 * by];
+
+const luminance = ([r, g, b]: Rgb | readonly number[]): number =>
+  0.2126 * srgbToLinear((r as number) / 255) +
+  0.7152 * srgbToLinear((g as number) / 255) +
+  0.0722 * srgbToLinear((b as number) / 255);
+const contrast = (a: Rgb | readonly number[], b: Rgb | readonly number[]): number => {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+};
+
+/** The pixel of the box that is darkest (or lightest) in the image. */
+function extreme(image: RgbaImage, [x, y, w, h]: Box, darkest: boolean): readonly number[] {
+  let best: readonly number[] = at(image, x, y);
+  for (let yy = y; yy < y + h; yy++) {
+    for (let xx = x; xx < x + w; xx++) {
+      const c = at(image, xx, yy);
+      if (c[3] < 255) continue;
+      if (darkest ? luminance(c) < luminance(best) : luminance(c) > luminance(best)) best = c;
+    }
+  }
+  return best;
+}
+
+describe('kept regions in the fixtures', () => {
+  it.each(['diagram-highlight.png', 'diagram-p3.png'])(
+    '%s: highlighter and vivid chips are pixel-identical, text included',
+    async (name) => {
+      const { before, after } = await convert(name);
+      // The #ffff00 highlight behind a line of text.
+      expect(changed(before, after, inset([36, 74, 330, 26], 3))).toBe(0);
+      // The four vivid pills (rx 20): their middle part, label included.
+      for (let i = 0; i < 4; i++)
+        expect(changed(before, after, [40 + i * 145 + 22, 273, 81, 34])).toBe(0);
+      // The paper is dark and the title is light.
+      expect(at(after, 600, 20).slice(0, 3)).toEqual([...DEFAULT_BG]);
+      expect(contrast(extreme(after, [40, 30, 200, 26], false), DEFAULT_BG)).toBeGreaterThan(7);
+    },
+  );
+
+  it('diagram-boxes-transparent.png: boxes identical, connectors and loose text light', async () => {
+    const { before, after } = await convert('diagram-boxes-transparent.png');
+    // The four vivid boxes.
+    const boxes: Box[] = [
+      [40, 70, 150, 64],
+      [250, 70, 150, 64],
+      [250, 220, 150, 64],
+      [460, 220, 150, 64],
+    ];
+    for (const box of boxes) expect(changed(before, after, inset(box, 4))).toBe(0);
+    // The fifth (#81c784) is muted, not vivid: it goes through the base
+    // mapping as a whole, fill and label. It stays readable, though with
+    // less contrast than the original had (about 4.2 instead of 10.7).
+    const muted = inset([460, 70, 150, 64], 4);
+    expect(changed(before, after, muted)).toBe(muted[2] * muted[3]);
+    const fill = at(after, 466, 76);
+    expect(fill[1]).toBeGreaterThan(fill[0] + 30);
+    expect(contrast(fill, extreme(after, muted, false))).toBeGreaterThan(4);
+    // A connector between two boxes, and one below a box.
+    for (const [x, y] of [
+      [220, 102],
+      [325, 180],
+    ] as const) {
+      expect(at(before, x, y)).toEqual([0, 0, 0, 255]);
+      expect(contrast(at(after, x, y), DEFAULT_BG)).toBeGreaterThan(7);
+      expect(at(after, x, y)[3]).toBe(255);
+    }
+    // The transparent canvas stays transparent.
+    expect(at(after, 620, 340)[3]).toBe(0);
+    // Alpha is never written.
+    for (let p = 3; p < before.data.length; p += 4)
+      if (before.data[p] !== after.data[p]) throw new Error(`alpha changed at ${(p - 3) / 4}`);
+  });
+
+  it('logo-mark-transparent.png: the mark and its white faces identical, the wordmark light', async () => {
+    const { before, after } = await convert('logo-mark-transparent.png');
+    // The mark is 16,14 80x80 with rx 16; this box holds both white faces.
+    expect(changed(before, after, [24, 22, 64, 64])).toBe(0);
+    expect(at(after, 43, 54).slice(0, 3)).toEqual([255, 255, 255]);
+    const word: Box = [116, 30, 170, 50];
+    expect(luminance(extreme(before, word, true))).toBeLessThan(0.05);
+    expect(contrast(extreme(after, word, false), DEFAULT_BG)).toBeGreaterThan(7);
+    expect(luminance(extreme(after, word, true))).toBeGreaterThan(0.5);
+  });
+
+  it('figure-photo.png: the whole photo is identical, the caption is light', async () => {
+    const { before, after } = await convert('figure-photo.png');
+    expect(changed(before, after, [40, 64, 300, 206])).toBe(0);
+    expect(at(after, 500, 300).slice(0, 3)).toEqual([...DEFAULT_BG]);
+    expect(contrast(extreme(after, [40, 284, 240, 16], false), DEFAULT_BG)).toBeGreaterThan(7);
+  });
+
+  it('ui-with-photo.png: the whole photo is identical', async () => {
+    const { before, after } = await convert('ui-with-photo.png');
+    expect(changed(before, after, [216, 80, 300, 206])).toBe(0);
+  });
+
+  it('diagram-clipart.png: the clip art is identical, the page between its parts is dark', async () => {
+    const { before, after } = await convert('diagram-clipart.png');
+    expect(changed(before, after, inset([40, 90, 160, 116], 4))).toBe(0); // monitor
+    expect(changed(before, after, inset([100, 206, 40, 24], 2))).toBe(0); // stand
+    expect(changed(before, after, inset([70, 230, 100, 20], 3))).toBe(0); // foot
+    // Beside the stand, between monitor and foot: bare paper.
+    expect(at(before, 80, 218).slice(0, 3)).toEqual([255, 255, 255]);
+    expect(at(after, 80, 218).slice(0, 3)).toEqual([...DEFAULT_BG]);
+    expect(at(after, 160, 218).slice(0, 3)).toEqual([...DEFAULT_BG]);
+    // The boxes of the diagram are converted.
+    expect(at(after, 345, 135).slice(0, 3)).toEqual([...DEFAULT_BG]);
+  });
+
+  it('diagram-framed.png: a thin colored frame does not freeze what it surrounds', async () => {
+    const { before, after } = await convert('diagram-framed.png');
+    // Paper inside the frame, and inside a box of the flowchart.
+    for (const [x, y] of [
+      [320, 20],
+      [20, 200],
+      [600, 380],
+    ] as const) {
+      expect(at(before, x, y).slice(0, 3)).toEqual([255, 255, 255]);
+      expect(at(after, x, y).slice(0, 3)).toEqual([...DEFAULT_BG]);
+    }
+    // Nearly nothing inside the frame is left as it was.
+    const inner: Box = [12, 12, 616, 376];
+    const same = inner[2] * inner[3] - changed(before, after, inner);
+    expect(same).toBeLessThan(inner[2] * inner[3] * 0.005);
+    // The frame itself is still there and still orange.
+    const frame = at(after, 320, 6);
+    expect(frame[0]).toBeGreaterThan(frame[2] + 80);
+    expect(contrast(frame, DEFAULT_BG)).toBeGreaterThan(3);
+  });
+
+  it('diagram-dark-boxes.png: dark boxes with white labels stay readable', async () => {
+    const { after } = await convert('diagram-dark-boxes.png');
+    for (const x of [40, 240, 440]) {
+      const box: Box = [x + 10, 120, 140, 60];
+      const fill = at(after, x + 12, 122);
+      const label = luminance(fill) > 0.2 ? extreme(after, box, true) : extreme(after, box, false);
+      expect(contrast(fill, DEFAULT_BG)).toBeGreaterThan(3);
+      expect(contrast(fill, label)).toBeGreaterThan(4.5);
+    }
+  });
+
+  it('lines-blue.png: pure blue is lifted until it reads on the dark page', async () => {
+    const { before, after } = await convert('lines-blue.png');
+    const title: Box = [40, 30, 230, 26];
+    expect(contrast(extreme(before, title, true), DEFAULT_BG)).toBeLessThan(3);
+    const lifted = extreme(after, title, false);
+    expect(contrast(lifted, DEFAULT_BG)).toBeGreaterThan(4.5);
+    // Still blue.
+    expect(lifted[2]).toBeGreaterThan((lifted[0] as number) + 60);
+    expect(lifted[2]).toBeGreaterThan((lifted[1] as number) + 40);
+    expect(at(after, 620, 20).slice(0, 3)).toEqual([...DEFAULT_BG]);
+  });
+});
