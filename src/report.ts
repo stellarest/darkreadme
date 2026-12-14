@@ -1,10 +1,18 @@
 /** Terminal and JSON renderings of a dry-run report (SPEC 4.5). */
 
 import type { ImageReport, Report } from './run.js';
+import type { Execution, Mode } from './write/index.js';
+import type { VariantStatus } from './write/plan.js';
 
-export function formatText(report: Report, version: string): string {
+const HEADERS: Record<Mode, string> = {
+  'dry-run': 'dry run: nothing is written',
+  check: 'check: nothing is written',
+  write: 'write',
+};
+
+export function formatText(report: Report, version: string, mode: Mode = 'dry-run'): string {
   const lines: string[] = [];
-  lines.push(`darkreadme ${version} (dry run: nothing is written)`);
+  lines.push(`darkreadme ${version} (${HEADERS[mode]})`);
   lines.push(report.files.length > 0 ? `Markdown: ${report.files.join(', ')}` : 'Markdown: none');
   lines.push('');
   if (report.images.length === 0) lines.push('No image references found.');
@@ -33,16 +41,130 @@ export function formatText(report: Report, version: string): string {
   return lines.join('\n') + '\n';
 }
 
+const STATUS_TEXT: Record<VariantStatus, string> = {
+  new: 'new',
+  missing: 'recorded but missing',
+  'stale-source': 'stale: the source image changed',
+  'stale-settings': 'stale: other --bg/--fg',
+  refresh: '--refresh',
+  current: 'up to date',
+  modified: 'edited after darkreadme wrote it; left alone',
+  blocked: 'exists and was not made by darkreadme; left alone',
+};
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The part of the report about files: what `--write` would do, or did. */
+export function formatChanges(execution: Execution, mode: Mode): string {
+  const { plan, pending, result } = execution;
+  const lines: string[] = [];
+  const shown = plan.variants.filter((v) => v.status !== 'current');
+  const current = plan.variants.length - shown.length;
+  if (shown.length > 0 || current > 0) {
+    lines.push('', 'Dark variants:');
+    for (const v of shown)
+      lines.push(
+        `  ${(v.generate ? 'generate' : 'keep').padEnd(10)}${v.variantPath}  (${STATUS_TEXT[v.status]})`,
+      );
+    if (current > 0) lines.push(`  ${plural(current, 'variant')} up to date`);
+  }
+  if (plan.files.length > 0) {
+    lines.push('', 'Markdown:');
+    for (const file of plan.files) {
+      const wraps = file.edits.filter((e) => e.kind === 'wrap').length;
+      const updates = file.edits.length - wraps;
+      const what = [
+        wraps > 0 ? `${plural(wraps, 'reference')} to <picture>` : null,
+        updates > 0 ? `${plural(updates, 'srcset')} to update` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      lines.push(
+        `  ${file.file}: ${what} (${[...new Set(file.edits.map((e) => e.line))].length > 1 ? 'lines' : 'line'} ${[...new Set(file.edits.map((e) => e.line))].join(', ')})`,
+      );
+    }
+  }
+  if (plan.unreferenced.length > 0) {
+    lines.push('', 'Recorded variants no Markdown file refers to (kept, not deleted):');
+    for (const path of plan.unreferenced) lines.push(`  ${path}`);
+  }
+  if (plan.kept.length > 0) {
+    lines.push('', 'darkreadme <picture> left as it is, the image is now skipped:');
+    for (const k of plan.kept) lines.push(`  ${k.file}:${k.line}: ${k.image} (${k.reason})`);
+  }
+  if (plan.problems.length > 0) {
+    lines.push('', 'Not rewritten:');
+    for (const problem of plan.problems) lines.push(`  ${problem}`);
+  }
+
+  lines.push('');
+  const generate = plan.variants.filter((v) => v.generate).length;
+  const files = plan.files.length;
+  if (mode === 'write' && result) {
+    if (result.errors.length > 0) {
+      lines.push('Errors:');
+      for (const error of result.errors) lines.push(`  ${error}`);
+    }
+    const done = [
+      plural(result.generated.length, 'dark variant'),
+      plural(result.rewritten.length, 'Markdown file'),
+    ];
+    lines.push(
+      result.generated.length + result.rewritten.length + result.records.length === 0
+        ? 'Nothing to write: everything is up to date.'
+        : `Wrote ${done[0]}, rewrote ${done[1]}${result.records.length > 0 ? `, updated ${result.records.join(', ')}` : ''}.`,
+    );
+  } else if (mode === 'check') {
+    if (pending.length === 0) lines.push('Up to date.');
+    else {
+      lines.push('Out of date:');
+      for (const item of pending) lines.push(`  ${item}`);
+      lines.push(`${plural(pending.length, 'change')} pending; run darkreadme --write.`);
+    }
+  } else if (generate + files === 0) lines.push('Nothing to write: everything is up to date.');
+  else
+    lines.push(
+      `--write would generate ${plural(generate, 'dark variant')} and rewrite ${plural(files, 'Markdown file')}.`,
+    );
+  return lines.join('\n') + '\n';
+}
+
 export function formatJson(
   report: Report,
   version: string,
   settings: { bg: string; fg: string },
+  execution?: Execution,
+  mode: Mode = 'dry-run',
 ): string {
+  const changes = execution && {
+    variants: execution.plan.variants.map((v) => ({
+      source: v.sourcePath,
+      variant: v.variantPath,
+      status: v.status,
+      generate: v.generate,
+    })),
+    markdown: execution.plan.files.map((file) => ({
+      file: file.file,
+      edits: file.edits.map((e) => ({
+        line: e.line,
+        kind: e.kind,
+        image: e.image,
+        srcset: e.srcset,
+        start: e.start,
+        end: e.end,
+      })),
+    })),
+    unreferenced: execution.plan.unreferenced,
+    kept: execution.plan.kept,
+    problems: execution.plan.problems,
+    pending: execution.pending,
+    ...(execution.result ? { result: execution.result } : {}),
+  };
   return (
     JSON.stringify(
       {
         version,
-        mode: 'dry-run',
+        mode,
         settings,
         files: report.files,
         totals: report.totals,
@@ -53,6 +175,7 @@ export function formatJson(
           return portable;
         }),
         references: report.references,
+        ...(changes ? { changes } : {}),
       },
       null,
       2,

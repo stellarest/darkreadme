@@ -271,15 +271,21 @@ describe('cli', () => {
     expect(out).toMatch(/^skip\s+excluded\s+1\.00\s+docs\/logo\.png/m);
   });
 
-  it('rejects bad colors, unknown options and modes that do not exist yet', async () => {
+  it('rejects bad colors, unknown options and conflicting modes, changing nothing', async () => {
+    const before = snapshot(repo);
     expect((await invoke(['--bg', 'nope'])).code).toBe(2);
     expect((await invoke(['--fg', '#0008'])).code).toBe(2);
     expect((await invoke(['--frobnicate'])).code).toBe(2);
-    for (const flag of ['--write', '--check', '--no-rewrite']) {
-      const { code, err } = await invoke([flag]);
+    for (const flags of [
+      ['--write', '--check'],
+      ['--check', '--refresh'],
+    ]) {
+      const { code, err } = await invoke(flags);
       expect(code).toBe(2);
-      expect(err).toContain('not available');
+      expect(err).toMatch(/exclude each other|no meaning/);
     }
+    expect((await invoke(['--write', '--bg', 'nope'])).code).toBe(2);
+    expect(snapshot(repo)).toEqual(before);
   });
 
   it('exits 1 with a message when no Markdown file is found', async () => {

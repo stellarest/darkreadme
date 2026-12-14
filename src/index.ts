@@ -24,10 +24,30 @@ export { probeRaster } from './raster/probe.js';
 export { transformSvg, looksLikeSvg } from './svg/transform.js';
 export { SvgParseError } from './svg/tokenize.js';
 export { findImageReferences } from './discover/markdown.js';
-export type { ImageReference } from './discover/markdown.js';
+export type { ImageReference, CompactPicture } from './discover/markdown.js';
+export { tokenizeHtml, readTag } from './discover/html.js';
+export type { HtmlToken, HtmlTag, HtmlAttribute } from './discover/html.js';
 export { resolveSource, findDarkSibling, findRepositoryRoot } from './discover/resolve.js';
 export { run, collectMarkdownFiles } from './run.js';
 export type { Report, ImageReport, ReferenceReport, RunOptions } from './run.js';
-export { formatText, formatJson } from './report.js';
+export { formatText, formatJson, formatChanges } from './report.js';
+export { execute, settingsOf } from './write/index.js';
+export type { ExecuteOptions, Execution, Mode } from './write/index.js';
+export { buildPlan, pendingChanges } from './write/plan.js';
+export type { Plan, VariantPlan, VariantStatus, FilePlan, PlannedEdit } from './write/plan.js';
+export { applyPlan } from './write/apply.js';
+export type { ApplyResult } from './write/apply.js';
+export {
+  readManifest,
+  parseManifest,
+  serializeManifest,
+  contentHash,
+  ManifestError,
+  MANIFEST_FILE,
+  ENGINE_VERSIONS,
+} from './write/manifest.js';
+export type { Manifest, VariantRecord, VariantSettings } from './write/manifest.js';
+export { rewriteMarkdown, buildPicture, buildImg } from './write/rewrite.js';
+export type { Edit } from './write/rewrite.js';
 export { renderPreview } from './preview.js';
 export type { Classification, Decision, ImageMetrics, ReasonCode, RegionMetrics } from './types.js';

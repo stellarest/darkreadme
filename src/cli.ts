@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * darkreadme command line. This version implements the dry run only: it
- * reports what would change and never modifies a repository file.
+ * darkreadme command line: the dry run (default) reports what `--write` would
+ * do, `--check` fails when something is out of date, `--write` does it.
  */
 
 import { readFileSync, realpathSync } from 'node:fs';
@@ -12,12 +12,18 @@ import { parseArgs } from 'node:util';
 import { parseOpaqueColor } from './color/css.js';
 import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from './color/transform.js';
 import { renderPreview } from './preview.js';
-import { formatJson, formatText } from './report.js';
-import { run } from './run.js';
+import { formatChanges, formatJson, formatText } from './report.js';
+import { execute, settingsOf, type Execution, type Mode } from './write/index.js';
+import { ManifestError } from './write/manifest.js';
 
-const HELP = `darkreadme [paths...]     dry run: report what would change, change nothing
+const HELP = `darkreadme [paths...]     dry run: report what --write would do, change nothing
 
   paths                   Markdown files, directories or globs (default: README.md)
+  --write                 generate dark variants and rewrite the Markdown
+  --check                 exit 1 if a variant is missing or stale or a reference is not
+                          rewritten yet; change nothing (for CI)
+  --no-rewrite            variants and generation record only, leave the Markdown alone
+  --refresh               regenerate every recorded variant that is in use
   --include <glob>        force-convert matching images even if the classifier would skip
   --exclude <glob>        never convert matching images
   --bg <color>            dark background color (default #0d1117)
@@ -26,8 +32,6 @@ const HELP = `darkreadme [paths...]     dry run: report what would change, chang
   --json                  machine-readable report
   -h, --help              show this help
   -v, --version           show the version
-
-Not available yet in this version: --write, --check, --no-rewrite.
 `;
 
 export const DEFAULT_PREVIEW_FILE = 'darkreadme-preview.html';
@@ -46,9 +50,6 @@ function version(): string {
   };
   return pkg.version;
 }
-
-const hex = (rgb: readonly number[]) =>
-  '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
 
 /**
  * `--preview` takes an optional value, which parseArgs cannot express. Turn
@@ -91,6 +92,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
         write: { type: 'boolean' },
         check: { type: 'boolean' },
         'no-rewrite': { type: 'boolean' },
+        refresh: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -108,14 +110,15 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     io.stdout(`${version()}\n`);
     return 0;
   }
-  for (const flag of ['write', 'check', 'no-rewrite'] as const) {
-    if (values[flag]) {
-      io.stderr(
-        `darkreadme: --${flag} is not available in this version; only the dry run is implemented.\n`,
-      );
-      return 2;
-    }
+  if (values.write && values.check) {
+    io.stderr('darkreadme: --write and --check exclude each other.\n');
+    return 2;
   }
+  if (values.check && values.refresh) {
+    io.stderr('darkreadme: --refresh regenerates variants; it has no meaning with --check.\n');
+    return 2;
+  }
+  const mode: Mode = values.write ? 'write' : values.check ? 'check' : 'dry-run';
 
   const colors: { bg: [number, number, number]; fg: [number, number, number] } = {
     bg: [...DEFAULT_BG],
@@ -134,23 +137,43 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     colors[name] = color;
   }
 
-  const report = await run({
-    cwd: io.cwd,
-    paths: positionals,
-    include: values.include ?? [],
-    exclude: values.exclude ?? [],
-  });
+  let execution: Execution;
+  try {
+    execution = await execute({
+      cwd: io.cwd,
+      paths: positionals,
+      include: values.include ?? [],
+      exclude: values.exclude ?? [],
+      mode,
+      rewrite: !values['no-rewrite'],
+      refresh: values.refresh ?? false,
+      colors,
+      toolVersion: version(),
+    });
+  } catch (error) {
+    if (error instanceof ManifestError) {
+      io.stderr(`darkreadme: ${error.message}\n`);
+      return 2;
+    }
+    throw error;
+  }
+  const { report } = execution;
   for (const arg of report.unmatched) io.stderr(`darkreadme: no Markdown file matches "${arg}"\n`);
   if (report.files.length === 0) return 1;
 
-  const settings = { bg: hex(colors.bg), fg: hex(colors.fg) };
-  io.stdout(values.json ? formatJson(report, version(), settings) : formatText(report, version()));
+  io.stdout(
+    values.json
+      ? formatJson(report, version(), settingsOf(colors), execution, mode)
+      : formatText(report, version(), mode) + formatChanges(execution, mode),
+  );
 
   if (values.preview !== undefined) {
     const file = resolve(io.cwd, values.preview);
     await writeFile(file, await renderPreview(report, createDarkTransform(colors)));
     io.stderr(`Preview written to ${file}\n`);
   }
+  if (mode === 'write') return (execution.result?.errors.length ?? 0) > 0 ? 1 : 0;
+  if (mode === 'check') return execution.pending.length > 0 ? 1 : 0;
   return 0;
 }
 
