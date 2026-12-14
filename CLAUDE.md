@@ -39,9 +39,14 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `node dist/cli.js [paths...]` — run the CLI after a build: dry run by default;
   `--write` generates variants and rewrites Markdown, `--check` exits 1 when
   something is out of date, `--no-rewrite` and `--refresh` as in `--help`.
-  Never run `--write` on this repository or on `corpus/` itself.
+  Never run `--write` on `corpus/`. On this repository, run it only as
+  `node dist/cli.js --write README.md`, after `npm run demo`: the README uses
+  darkreadme for its own images, and CI runs `node dist/cli.js --check`.
 - `npm run fixtures` — regenerate `fixtures/` (only when a fixture changes; output
   depends on the fonts of the machine, so commit the result).
+- `npm run demo` — regenerate the README images in `docs/images/` from
+  `scripts/make-demo.mjs` (fails if an image does not get the decision the
+  README describes; font-dependent, so commit the result).
 - `npm run corpus` — download the local-only evaluation corpus into `corpus/`
   (needs network; never commit the downloads). Incremental: what an earlier
   run fetched is kept; `-- --fresh` downloads everything again.
@@ -99,6 +104,13 @@ Node.js 20 or newer. Everything runs from the repository root.
   throwaway repositories; `guard.test.ts` and `svg-selective.test.ts` cover
   the contrast guard and the selective SVG transform). `fixtures/` — synthetic evaluation images
   and `expected.json`, the verdict every fixture must get.
-- `scripts/` — `make-fixtures.mjs`, `fetch-corpus.mjs`, `review-sheets.mjs`,
-  `write-corpus.mjs` (development tools; they import from `dist/`).
+- `scripts/` — `make-fixtures.mjs`, `make-demo.mjs`, `fetch-corpus.mjs`,
+  `review-sheets.mjs`, `write-corpus.mjs` (development tools; they import
+  from `dist/`).
+- `README.md` (public README; `docs/images/` holds its images and their dark
+  variants, `.darkreadme.json` their generation record), `action.yml` (the
+  composite GitHub Action), `.github/` (CI matrix, issue forms),
+  `CONTRIBUTING.md`, `CHANGELOG.md`.
+- The npm package ships `dist/` only (`files` in `package.json`); `prepack`
+  rebuilds it.
 - `corpus/`, `notes/` and `.tmp/` are git-ignored and local-only.

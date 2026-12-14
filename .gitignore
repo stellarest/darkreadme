@@ -15,3 +15,7 @@ darkreadme-preview.html
 
 # scratch copies made by scripts (e.g. write-corpus); never commit
 .tmp/
+
+# local Claude Code state
+.claude/settings.local.json
+.claude/*.lock

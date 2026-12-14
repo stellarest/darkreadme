@@ -1,0 +1,43 @@
+name: Bad conversion
+description: darkreadme made an image worse, or converted one it should have left alone.
+title: 'Bad conversion: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A conversion that makes an image worse is the most important kind of bug.
+        Please attach the **original image file**, not a screenshot of it, so that the conversion can be reproduced exactly. Only attach images you are allowed to share.
+  - type: textarea
+    id: original
+    attributes:
+      label: Original image
+      description: Drag the original file into this field. For an SVG, attach it in a .zip or paste its source.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong
+      description: What got worse? A screenshot of the dark variant on a dark page helps.
+    validations:
+      required: true
+  - type: textarea
+    id: json
+    attributes:
+      label: darkreadme --json output
+      description: Run `npx darkreadme --json` and paste the entry of this image from `images` (or the whole output).
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: darkreadme version
+      description: Output of `npx darkreadme --version`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and Node.js version
+      placeholder: macOS 15, Node 22.11

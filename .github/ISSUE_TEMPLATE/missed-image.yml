@@ -1,0 +1,36 @@
+name: Missed image
+description: darkreadme skipped an image that should have been converted.
+title: 'Missed image: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        darkreadme skips whenever it is unsure, so some misses are intended. They still help to tune the classifier.
+        Please attach the **original image file**, not a screenshot of it. Only attach images you are allowed to share.
+  - type: textarea
+    id: original
+    attributes:
+      label: Original image
+      description: Drag the original file into this field. For an SVG, attach it in a .zip or paste its source.
+    validations:
+      required: true
+  - type: textarea
+    id: json
+    attributes:
+      label: darkreadme --json output
+      description: Run `npx darkreadme --json` and paste the entry of this image from `images` (or the whole output). It holds the reason for the skip.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Why should this image be converted? If you tried `--include`, how did the result look?
+  - type: input
+    id: version
+    attributes:
+      label: darkreadme version
+      description: Output of `npx darkreadme --version`.
+    validations:
+      required: true

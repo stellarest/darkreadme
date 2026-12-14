@@ -1,0 +1,8 @@
+# LF everywhere, also in Windows checkouts: Prettier and the tests expect it.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
