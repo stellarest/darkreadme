@@ -162,6 +162,20 @@ Rules for kept regions:
   be partly transformed.
 - Only the interior is frozen. The outer anti-aliased fringe goes through the
   base mapping, which handles blends with the paper exactly.
+- A kept region must be bounded by real edges. A smooth gradient (a color
+  scale, a heatmap, a soft glow) is never split into a kept part and a mapped
+  part: it goes through the base mapping as a whole, so its order of tones
+  stays monotonic.
+- A picture-like region needs real texture (continuous tone, noise). A panel
+  of small flat shapes and text is a diagram, not a picture.
+- If light, subtly textured content could be a picture that was not detected
+  (pale photo patches on white), the image is skipped. Missing a conversion is
+  acceptable; converting part of a picture is not.
+
+**Contrast guard.** After the transform, content that was clearly readable in
+the original must still be readable. If edges that were strong in the original
+have collapsed in the result, the image is skipped with a reason instead of
+written.
 
 **Shadows.** A soft neutral gradient on the paper (a drop shadow) would turn
 into a glow. It is suppressed toward `--bg` instead.
@@ -180,10 +194,17 @@ should not be much larger than its source.
 - Unspecified fill means black and `currentColor` resolves to black inside an
   `<img>`; both must end up light in the dark variant.
 - Everything that is not a color is left untouched, byte for byte.
-- Markup alone does not say what an element sits on, so SVG cannot use kept
-  regions yet. Until it can, SVG uses a per-color function that pulls vivid
-  colors to a middle lightness, which keeps text on vivid fills readable. An
-  SVG and a PNG of the same drawing therefore need not match exactly.
+- Markup alone does not say what an element sits on. darkreadme finds out by
+  rendering: the SVG is rasterized, the raster analysis decides which areas
+  are kept, and each color occurrence in the markup is mapped to the pixels it
+  paints. An occurrence that paints kept areas keeps its color; every other
+  occurrence goes through the base color mapping.
+- When that mapping cannot be established reliably for an SVG (gradients,
+  patterns, one style rule painting many unrelated places), the SVG falls back
+  to a per-color function that pulls vivid colors to a middle lightness, which
+  keeps text on vivid fills readable. An SVG and a PNG of the same drawing
+  therefore need not match exactly.
+- The contrast guard applies to SVG as well, on the rendered result.
 - An SVG that uses constructs whose colors cannot be rewritten safely
   (embedded raster `<image>`, color-altering filters, external stylesheets,
   `foreignObject`) is skipped with a reason. Never emit a broken or
@@ -201,6 +222,11 @@ should not be much larger than its source.
 
 - An existing `<img ...>` tag is wrapped; its original text is kept verbatim so
   `width`, `align` and other attributes survive.
+- An `<img>` that begins an HTML block (alone at the start of its line) must
+  keep beginning an HTML block, or the rest of the block would be re-read as
+  Markdown. It is written as `<picture>` on its own line followed by
+  `<source ...><img ...></picture>` on the next. Rendering before and after a
+  rewrite must be identical apart from the added `<picture>`.
 - `alt` and `title` are HTML-escaped. `srcset` values are percent-encoded where
   needed (spaces and commas are separators in `srcset`).
 - The same image referenced from several Markdown files is generated once.
@@ -224,7 +250,9 @@ should not be much larger than its source.
 ```
 darkreadme [paths...]     dry run (default): report, change nothing, exit 0
   --write                 generate variants and rewrite Markdown
-  --check                 for CI: exit 1 if a convertible image has no variant or a variant is stale
+  --check                 for CI: exit 1 if a convertible image has no variant, a variant is stale,
+                          or a reference is not rewritten yet (the last one is ignored with --no-rewrite)
+  --refresh               regenerate every variant darkreadme has recorded
   --include <glob>        force-convert matching images even if the classifier would skip
   --exclude <glob>        never convert matching images
   --bg <color>            dark background color (default #0d1117)
@@ -260,13 +288,19 @@ as, or the line before, an image reference.
 - How the npm package page renders the rewritten README (npm has no dark
   theme; the light image must be what shows there).
 - GitHub mobile apps.
+- Whether a root-relative `srcset` (`/docs/logo.dark.png`) is resolved against
+  the repository the way a root-relative `src` is.
+- That GitHub's HTML sanitizer leaves the `<picture>` and `<source>` output
+  intact in every form darkreadme writes (inline, in a table cell, in a link,
+  in the two-line block form).
 
 ## 9. Roadmap
 
 1. Engine, classifier, discovery, dry-run CLI and evidence (contact sheets).
 2. Selective transform (kept regions), then Markdown rewriting, `--write`,
    `--check`.
-3. GitHub Action, config file, CI matrix, README with demo.
+3. Engine safety and SVG kept regions, then GitHub Action, CI matrix, README
+   with demo.
 4. Independent verification, then public release.
 
 Later: remote images, transparent dark backgrounds, documentation-site
