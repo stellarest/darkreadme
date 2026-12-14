@@ -1,0 +1,56 @@
+name: darkreadme
+description: Dark-mode versions of your README images, checked or regenerated on every run.
+author: YOMIFISH STUDIO
+branding:
+  icon: moon
+  color: purple
+
+inputs:
+  mode:
+    description: '`check` fails when a dark variant is missing or stale or a reference is not rewritten yet; `write` generates the variants and rewrites the Markdown.'
+    required: false
+    default: check
+  paths:
+    description: Markdown files, directories or globs, separated by spaces.
+    required: false
+    default: README.md
+  args:
+    description: More darkreadme command-line options, separated by spaces (for example `--exclude docs/photos/**`).
+    required: false
+    default: ''
+  version:
+    description: The darkreadme version from npm to run.
+    required: false
+    default: 0.1.0
+  node-version:
+    description: The Node.js version to set up (20 or newer).
+    required: false
+    default: '22'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Run darkreadme
+      shell: bash
+      env:
+        DARKREADME_MODE: ${{ inputs.mode }}
+        DARKREADME_PATHS: ${{ inputs.paths }}
+        DARKREADME_ARGS: ${{ inputs.args }}
+        DARKREADME_VERSION: ${{ inputs.version }}
+      run: |
+        case "$DARKREADME_MODE" in
+          check) flag=--check ;;
+          write) flag=--write ;;
+          *)
+            echo "::error::darkreadme: mode must be 'check' or 'write', got '$DARKREADME_MODE'"
+            exit 2
+            ;;
+        esac
+        # Inputs are split on whitespace like a command line, but globs are
+        # passed to darkreadme as they are, not expanded by the shell.
+        set -f
+        # shellcheck disable=SC2086
+        npx --yes "darkreadme@${DARKREADME_VERSION}" "$flag" $DARKREADME_ARGS $DARKREADME_PATHS

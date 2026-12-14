@@ -192,12 +192,16 @@ yourself is never touched.
 The repository is also a composite action that runs the published package with
 `npx`.
 
-| Input     | Default     | Meaning                                                    |
-| --------- | ----------- | ---------------------------------------------------------- |
-| `mode`    | `check`     | `check` (fail when something is out of date) or `write`.   |
-| `paths`   | `README.md` | Markdown files, directories or globs, separated by spaces. |
-| `args`    |             | More command-line options, e.g. `--exclude "*.svg"`.       |
-| `version` | `0.1.0`     | The darkreadme version from npm to run.                    |
+| Input          | Default     | Meaning                                                     |
+| -------------- | ----------- | ----------------------------------------------------------- |
+| `mode`         | `check`     | `check` (fail when something is out of date) or `write`.    |
+| `paths`        | `README.md` | Markdown files, directories or globs, separated by spaces.  |
+| `args`         |             | More command-line options, e.g. `--exclude docs/photos/**`. |
+| `version`      | `0.1.0`     | The darkreadme version from npm to run.                     |
+| `node-version` | `22`        | The Node.js version to set up (20 or newer).                |
+
+`paths` and `args` are split on spaces, so a value cannot contain a space.
+Globs are passed to darkreadme as they are, without quotes.
 
 Fail a pull request whose README images are out of date:
 
