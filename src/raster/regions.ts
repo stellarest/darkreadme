@@ -71,9 +71,16 @@ export const REGION = {
   holeSupport: 0.5,
   /**
    * A hole of bare paper color in a vivid fill is kept only when the fill
-   * keeps a hole with content at least this many times smaller.
+   * keeps a hole with content: one at least this many times smaller...
    */
   paperHoleSibling: 2,
+  /**
+   * ...or one of any size, when the fill around the paper-colored hole is one
+   * flat color: its colors, taken this many pixels inside the fill, differ by
+   * no more than `holeFlat` per channel (and the hole is within `holeRatio`).
+   */
+  holeColorDepth: 3,
+  holeFlat: 24,
   /** Ground walled in by content joins it when below this share of the image. */
   pocketShare: 0.02,
   /** A picture filling this share of its bounding box is compact (a photo). */
@@ -1127,8 +1134,8 @@ export function analyzeRegions(
   }
 
   // 4c. Enclosed content: holes of the kept mask, size-limited. A hole that is
-  // nothing but paper is see-through (the counter of a letter, the middle of
-  // a ring): a fill lets it through, a picture keeps it only when it is small.
+  // nothing but paper may be the page showing through: a picture keeps it
+  // only when it is small, a fill by the rules for paper-colored holes below.
   {
     const keptRegions = labelComponents(kind, width, height, 8);
     const open = new Uint8Array(n);
@@ -1187,38 +1194,96 @@ export function analyzeRegions(
     const fillAs = new Uint8Array(hCount);
     // The largest hole with content of its own that each fill keeps.
     const sibling = new Int32Array(keptRegions.count + 1);
-    // Paper-colored holes of fills wait for the second pass: large white
-    // lettering on a fill has straight strokes (i, l) that are nothing but
-    // paper color, next to letters whose anti-aliased outlines make them
-    // content. They are kept when the same fill keeps a hole of comparable
-    // size, so a label is never kept in part. A fill whose only holes are
-    // paper (the counter of a colored letter, a ring) still lets them through.
-    for (const second of [false, true]) {
+    const paperOnly = (l: number): boolean =>
+      (seeThrough[l] as number) >= (holes.areas[l] as number) * 0.9;
+    /** Whether the fill has room for the hole: its size, and enough fill around it. */
+    const fits = (l: number, ratio: number): boolean => {
+      const area = holes.areas[l] as number;
+      if (area > (keptRegions.areas[owner[l] as number] as number) * ratio) return false;
+      if (ownerKind[owner[l] as number] !== 1) return true;
+      const bw = (hRight[l] as number) - (hLeft[l] as number) + 1;
+      const bh = (hBottom[l] as number) - (hTop[l] as number) + 1;
+      const margin = Math.max(8, Math.round(Math.min(bw, bh) / 2));
+      const around = keptIn(
+        Math.max(0, (hLeft[l] as number) - margin),
+        Math.max(0, (hTop[l] as number) - margin),
+        Math.min(width, (hRight[l] as number) + 1 + margin),
+        Math.min(height, (hBottom[l] as number) + 1 + margin),
+      );
+      return around >= area * REGION.holeSupport;
+    };
+    // Holes with content of their own, and holes of pictures.
+    for (let l = 1; l < hCount; l++) {
+      if (touchesEdge[l] || !owner[l]) continue;
+      const k = ownerKind[owner[l] as number] as number;
+      const paper = paperOnly(l);
+      if (paper && k === 1) continue;
+      if (!fits(l, paper ? REGION.paperHoleRatio : REGION.holeRatio)) continue;
+      const area = holes.areas[l] as number;
+      if (k === 1 && area > (sibling[owner[l] as number] as number))
+        sibling[owner[l] as number] = area;
+      fillAs[l] = k;
+    }
+    // Paper-colored holes of fills. On the dark page such a hole is the page
+    // showing through (the counter of a colored letter, the middle of a ring),
+    // unless the fill is drawn with white of its own: it keeps a hole with
+    // content. Then its paper-colored holes are drawn as well:
+    //
+    // - Large white lettering on a fill has straight strokes (i, l) that are
+    //   nothing but paper color, next to letters whose anti-aliased outlines
+    //   make them content. They are kept when the same fill keeps a hole of
+    //   comparable size, so a label is never kept in part.
+    // - The white middle of a mark that also carries white dots, the hands of
+    //   a white clock on a chip: kept at any size up to `holeRatio`, when the
+    //   fill around the hole is one flat color. Between fills of different
+    //   colors (the segments of a donut chart) the middle belongs to none.
+    {
+      const candidate = new Uint8Array(hCount);
+      let any = false;
       for (let l = 1; l < hCount; l++) {
-        if (touchesEdge[l] || !owner[l]) continue;
-        const o = owner[l] as number;
-        const area = holes.areas[l] as number;
-        const ownerArea = keptRegions.areas[o] as number;
-        const k = ownerKind[o] as number;
-        const paperOnly = (seeThrough[l] as number) >= area * 0.9;
-        const deferred = paperOnly && k === 1;
-        if (deferred !== second) continue;
-        if (deferred && area > (sibling[o] as number) * REGION.paperHoleSibling) continue;
-        if (area > ownerArea * (paperOnly ? REGION.paperHoleRatio : REGION.holeRatio)) continue;
-        if (k === 1) {
-          const bw = (hRight[l] as number) - (hLeft[l] as number) + 1;
-          const bh = (hBottom[l] as number) - (hTop[l] as number) + 1;
-          const margin = Math.max(8, Math.round(Math.min(bw, bh) / 2));
-          const around = keptIn(
-            Math.max(0, (hLeft[l] as number) - margin),
-            Math.max(0, (hTop[l] as number) - margin),
-            Math.min(width, (hRight[l] as number) + 1 + margin),
-            Math.min(height, (hBottom[l] as number) + 1 + margin),
-          );
-          if (around < area * REGION.holeSupport) continue;
-          if (!deferred && area > (sibling[o] as number)) sibling[o] = area;
+        if (touchesEdge[l] || !owner[l] || ownerKind[owner[l] as number] !== 1) continue;
+        if (!paperOnly(l) || !sibling[owner[l] as number]) continue;
+        candidate[l] = 1;
+        any = true;
+      }
+      if (any) {
+        // The colors around each hole, taken a few pixels inside the fill.
+        const keptDepth = depthInside(kind, width, height, REGION.holeColorDepth);
+        const low = new Uint8Array(hCount * 3).fill(255);
+        const high = new Uint8Array(hCount * 3);
+        const sample = (l: number, j: number) => {
+          if (!kind[j]) return;
+          const p = climb(j, keptDepth, REGION.holeColorDepth) * 4;
+          for (let c = 0; c < 3; c++) {
+            const v = data[p + c] as number;
+            if (v < (low[l * 3 + c] as number)) low[l * 3 + c] = v;
+            if (v > (high[l * 3 + c] as number)) high[l * 3 + c] = v;
+          }
+        };
+        for (let y = 0; y < height; y++) {
+          const row = y * width;
+          for (let x = 0; x < width; x++) {
+            const i = row + x;
+            const l = holes.labels[i] as number;
+            if (!candidate[l]) continue;
+            if (x > 0) sample(l, i - 1);
+            if (x + 1 < width) sample(l, i + 1);
+            if (y > 0) sample(l, i - width);
+            if (y + 1 < height) sample(l, i + width);
+          }
         }
-        fillAs[l] = k;
+        for (let l = 1; l < hCount; l++) {
+          if (!candidate[l]) continue;
+          let flat = true;
+          for (let c = 0; c < 3; c++)
+            if ((high[l * 3 + c] as number) - (low[l * 3 + c] as number) > REGION.holeFlat)
+              flat = false;
+          const comparable =
+            (holes.areas[l] as number) <=
+            (sibling[owner[l] as number] as number) * REGION.paperHoleSibling;
+          if ((comparable && fits(l, REGION.paperHoleRatio)) || (flat && fits(l, REGION.holeRatio)))
+            fillAs[l] = 1;
+        }
       }
     }
     for (let i = 0; i < n; i++) {

@@ -142,6 +142,52 @@ describe('kept regions: vivid light fills', () => {
     expect(pixel(out, 50, 40)).toEqual([40, 120, 230]);
   });
 
+  /** A small white dot with a pale anti-aliased rim: white that the fill is drawn with. */
+  const dot = (image: RgbaImage, x: number, y: number) => {
+    rect(image, x, y, 8, 8, [200, 220, 250]);
+    rect(image, x + 1, y + 1, 6, 6, WHITE);
+  };
+
+  it('keeps the white middle of a mark that carries white content, whatever its size', () => {
+    // A ring-shaped mark with white dots on it: its middle is drawn white
+    // like the dots, though it is many times their size and nothing but paper
+    // color.
+    const image = canvas(200, 160);
+    rect(image, 40, 30, 120, 100, [40, 120, 230]);
+    dot(image, 48, 38);
+    rect(image, 80, 60, 40, 40, WHITE);
+    const { out } = run(image);
+    expect(identical(image, out, 40, 30, 120, 100)).toBe(true);
+    expect(pixel(out, 5, 5)).toEqual([...base.bg]);
+  });
+
+  it('lets paper show through a large hole, white content or not', () => {
+    // A frame with a white dot on it: what it frames is larger than the frame.
+    const image = canvas(200, 160);
+    rect(image, 40, 30, 120, 100, [40, 120, 230]);
+    dot(image, 44, 34);
+    rect(image, 56, 46, 88, 68, WHITE);
+    const { out } = run(image);
+    expect(pixel(out, 100, 80)).toEqual([...base.bg]);
+    expect(pixel(out, 47, 37)).toEqual([255, 255, 255]);
+    expect(pixel(out, 150, 120)).toEqual([40, 120, 230]);
+  });
+
+  it('lets paper show through a hole between fills of different colors', () => {
+    // Two segments of a donut chart, one with a white label: no one shape
+    // owns the middle.
+    const image = canvas(200, 160);
+    rect(image, 40, 30, 60, 100, [40, 120, 230]);
+    rect(image, 100, 30, 60, 100, [255, 140, 0]);
+    dot(image, 48, 38);
+    rect(image, 80, 60, 40, 40, WHITE);
+    const { out } = run(image);
+    expect(pixel(out, 100, 80)).toEqual([...base.bg]);
+    expect(pixel(out, 51, 41)).toEqual([255, 255, 255]);
+    expect(pixel(out, 50, 100)).toEqual([40, 120, 230]);
+    expect(pixel(out, 150, 40)).toEqual([255, 140, 0]);
+  });
+
   it('does not let a frame freeze what it frames, thin or thick', () => {
     for (const stroke of [2, 6]) {
       const image = canvas(300, 200);

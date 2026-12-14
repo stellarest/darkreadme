@@ -173,6 +173,49 @@ describe('kept regions in the fixtures', () => {
     expect(contrast(frame, DEFAULT_BG)).toBeGreaterThan(3);
   });
 
+  it('shapes-holes.png: the white middle of a mark with white dots is kept, other holes are paper', async () => {
+    const { before, after } = await convert('shapes-holes.png');
+    // The two ring marks, with their white middles and dots: unchanged (the
+    // squares lie inside the circles of radius 22 and 44).
+    const marks: Box[] = [
+      [47, 67, 26, 26],
+      [140, 50, 60, 60],
+    ];
+    for (const box of marks) {
+      expect(at(before, box[0] + box[2] / 2, box[1] + box[3] / 2).slice(0, 3)).toEqual([
+        255, 255, 255,
+      ]);
+      expect(changed(before, after, box)).toBe(0);
+    }
+    // The counters of the two bold "O" are the page. (The small counters of
+    // the "B" are mostly anti-aliased rim and pass for white content of the
+    // letter, as they did before this rule: a known weakness.)
+    for (const x of [355, 427]) {
+      expect(at(before, x, 80).slice(0, 3)).toEqual([255, 255, 255]);
+      expect(at(after, x, 80).slice(0, 3)).toEqual([...DEFAULT_BG]);
+    }
+    // The middle of the donut chart, of the progress ring and of the outlined
+    // box is the page; the label in the box is light.
+    for (const [x, y] of [
+      [120, 250],
+      [300, 250],
+      [430, 220],
+    ] as const) {
+      expect(at(before, x, y).slice(0, 3)).toEqual([255, 255, 255]);
+      expect(at(after, x, y).slice(0, 3)).toEqual([...DEFAULT_BG]);
+    }
+    expect(contrast(extreme(after, [460, 240, 80, 24], false), DEFAULT_BG)).toBeGreaterThan(7);
+    // The shapes themselves keep their colors.
+    for (const [x, y] of [
+      [170, 50],
+      [160, 230],
+      [60, 290],
+      [70, 210],
+      [300, 188],
+    ] as const)
+      expect(at(after, x, y)).toEqual(at(before, x, y));
+  });
+
   it('diagram-dark-boxes.png: dark boxes with white labels stay readable', async () => {
     const { after } = await convert('diagram-dark-boxes.png');
     for (const x of [40, 240, 440]) {

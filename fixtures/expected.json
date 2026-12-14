@@ -28,6 +28,7 @@
   "figure-photo.png": { "decision": "convert", "reason": "light-background" },
   "diagram-clipart.png": { "decision": "convert", "reason": "light-background" },
   "diagram-framed.png": { "decision": "convert", "reason": "light-background" },
+  "shapes-holes.png": { "decision": "convert", "reason": "light-background" },
   "diagram-dark-boxes.png": { "decision": "convert", "reason": "light-background" },
   "lines-blue.png": { "decision": "convert", "reason": "light-background" },
   "screenshot-photo-edge.png": { "decision": "skip", "reason": "mixed-content" },

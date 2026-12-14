@@ -533,6 +533,45 @@ function contourPlot() {
   );
 }
 
+/**
+ * Holes in vivid shapes, on white paper. Two ring marks drawn with white dots
+ * (centers (60, 80) and (170, 80)): their white middle is drawn too and is
+ * kept. Everything else is the page showing through: the counters of bold
+ * colored letters, the middle of a donut chart (center (120, 250), radii 44
+ * and 80), of a progress ring (center (300, 250), radius 62, stroke 16) and
+ * of a box with a thick colored outline (400..600 x 190..310, stroke 10).
+ */
+function shapesWithHoles() {
+  const ring = (cx, cy, r, hole, dot) =>
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fb8500"/>` +
+    `<circle cx="${cx}" cy="${cy}" r="${hole}" fill="#ffffff"/>` +
+    [0, 60, 120, 180, 240, 300]
+      .map((a) => {
+        const t = (a * Math.PI) / 180;
+        const d = (r + hole) / 2;
+        return `<circle cx="${cx + d * Math.cos(t)}" cy="${cy + d * Math.sin(t)}" r="${dot}" fill="#ffffff"/>`;
+      })
+      .join('');
+  const arc = (cx, cy, r0, r1, from, to, fill) => {
+    const at = (r, a) =>
+      `${(cx + r * Math.cos((a * Math.PI) / 180)).toFixed(2)},${(cy + r * Math.sin((a * Math.PI) / 180)).toFixed(2)}`;
+    const large = to - from > 180 ? 1 : 0;
+    return `<path d="M${at(r1, from)} A${r1},${r1} 0 ${large} 1 ${at(r1, to)} L${at(r0, to)} A${r0},${r0} 0 ${large} 0 ${at(r0, from)} Z" fill="${fill}"/>`;
+  };
+  return (
+    `<rect width="640" height="360" fill="#ffffff"/>` +
+    ring(60, 80, 22, 9, 2.6) +
+    ring(170, 80, 44, 18, 5) +
+    text(250, 112, 'BOOKS', { size: 92, weight: 700, fill: '#e8590c' }) +
+    arc(120, 250, 44, 80, -90, 60, '#fb8500') +
+    arc(120, 250, 44, 80, 60, 170, '#2da44e') +
+    arc(120, 250, 44, 80, 170, 270, '#54aeff') +
+    `<circle cx="300" cy="250" r="62" fill="none" stroke="#54aeff" stroke-width="16"/>` +
+    `<rect x="405" y="195" width="190" height="110" fill="none" stroke="#8250df" stroke-width="10"/>` +
+    text(500, 256, 'outlined', { size: 18, anchor: 'middle' })
+  );
+}
+
 /** The flowchart inside a thin colored frame: the frame must not freeze it. */
 function framedDiagram() {
   return (
@@ -840,6 +879,13 @@ async function main() {
   await save(
     'diagram-framed.png',
     await render(svgDoc(640, 400, framedDiagram()))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'shapes-holes.png',
+    await render(svgDoc(640, 360, shapesWithHoles()))
       .flatten({ background: '#fff' })
       .png()
       .toBuffer(),
