@@ -290,3 +290,107 @@ describe('selective transform', () => {
     expect(kept).toBeGreaterThanOrEqual(160 * 120 + 60 * 30 - 2000);
   });
 });
+
+describe('shadows', () => {
+  /** A white box with a dark border and a soft drop shadow below and right of it. */
+  function boxWithShadow(): RgbaImage {
+    const image = canvas(240, 180);
+    // Shadow first: a neutral gradient from 120 at the box to the paper.
+    for (let y = 0; y < 180; y++) {
+      for (let x = 0; x < 240; x++) {
+        const dx = Math.max(40 - x, x - 170, 0);
+        const dy = Math.max(40 - y, y - 120, 0);
+        const d = Math.max(dx, dy);
+        if (d === 0 || d > 16) continue;
+        const v = Math.round(120 + (135 * d) / 17);
+        rect(image, x, y, 1, 1, [v, v, v]);
+      }
+    }
+    frame(image, 40, 40, 131, 81, 2, INK);
+    rect(image, 42, 42, 127, 77, WHITE);
+    return image;
+  }
+
+  it('presses a soft drop shadow on paper to the mapped paper instead of a glow', () => {
+    const image = boxWithShadow();
+    const { out, plan } = run(image);
+    expect(plan.stats.shadow).toBeGreaterThan(1000);
+    // In the shadow, at several depths: exactly the background.
+    for (const d of [3, 6, 10, 14]) {
+      expect(pixel(out, 100, 120 + d)).toEqual([...base.bg]);
+      expect(pixel(out, 170 + d, 80)).toEqual([...base.bg]);
+    }
+    // The border and the inside of the box go through the base mapping.
+    expect(pixel(out, 40, 80)).toEqual(base.rgb8(...INK));
+    expect(pixel(out, 100, 80)).toEqual([...base.bg]);
+  });
+
+  it('can be switched off, and then the shadow glows', () => {
+    const image = boxWithShadow();
+    const out: RgbaImage = { ...image, data: Buffer.from(image.data) };
+    const plan = transformPixelsSelective(out, base, analyzeRegions(out, base, { shadows: false }));
+    expect(plan.stats.shadow).toBe(0);
+    const glow = pixel(out, 100, 124);
+    expect(glow[0]).toBeGreaterThan(base.bg[0] + 40);
+  });
+
+  it('leaves flat gray fills, grid lines and bordered gradient fills to the base mapping', () => {
+    const image = canvas(320, 200);
+    // A flat pale panel without a border, and grid lines.
+    rect(image, 20, 20, 120, 60, [240, 240, 240]);
+    for (let k = 0; k < 5; k++) rect(image, 20, 100 + k * 16, 120, 1, [225, 225, 225]);
+    // A gradient-filled button inside a dark border.
+    for (let y = 0; y < 60; y++) {
+      const v = Math.round(245 - y);
+      rect(image, 180, 30 + y, 100, 1, [v, v, v]);
+    }
+    frame(image, 178, 28, 104, 64, 2, INK);
+    const { out, plan } = run(image);
+    expect(plan.stats.shadow).toBe(0);
+    expect(pixel(out, 80, 50)).toEqual(base.rgb8(240, 240, 240));
+    expect(pixel(out, 80, 100)).toEqual(base.rgb8(225, 225, 225));
+    expect(pixel(out, 230, 60)).toEqual(base.rgb8(215, 215, 215));
+  });
+
+  it('keeps a translucent dark shadow on the canvas dark', () => {
+    const image = canvas(200, 140, null);
+    // The shadow of a box: black, alpha falling off slowly.
+    for (let y = 0; y < 140; y++) {
+      for (let x = 0; x < 200; x++) {
+        const dx = Math.max(40 - x, x - 139, 0);
+        const dy = Math.max(30 - y, y - 89, 0);
+        const d = Math.max(dx, dy);
+        if (d === 0 || d > 20) continue;
+        const p = (y * image.width + x) * 4;
+        image.data[p + 3] = Math.round(120 - d * 6);
+      }
+    }
+    rect(image, 40, 30, 100, 60, CHIP);
+    const { out, plan } = run(image);
+    expect(plan.stats.shadow).toBeGreaterThan(2000);
+    // Every pixel that shows (alpha > 0) is unchanged: the box and its shadow.
+    let shown = 0;
+    for (let p = 0; p < out.data.length; p += 4) {
+      if (image.data[p + 3] === 0) continue;
+      shown++;
+      expect(out.data.readUInt32LE(p)).toBe(image.data.readUInt32LE(p));
+    }
+    expect(shown).toBeGreaterThan(100 * 60 + 2000);
+  });
+
+  it('still maps the translucent edge of dark text on the canvas', () => {
+    const image = canvas(120, 80, null);
+    rect(image, 20, 20, 60, 30, INK);
+    // One-pixel anti-aliased edge: alpha drops within a pixel.
+    for (let y = 20; y < 50; y++) {
+      const p = (y * image.width + 80) * 4;
+      image.data[p] = INK[0];
+      image.data[p + 1] = INK[1];
+      image.data[p + 2] = INK[2];
+      image.data[p + 3] = 110;
+    }
+    const { out, plan } = run(image);
+    expect(plan.stats.shadow).toBe(0);
+    expect(pixel(out, 80, 30)).toEqual(base.rgb8(...INK));
+  });
+});

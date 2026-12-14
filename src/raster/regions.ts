@@ -77,6 +77,28 @@ export const REGION = {
   standaloneDistance: 8,
   /** Share of a picture's outline with no clear step to the ground around it. */
   pictureSoftRim: 0.35,
+  /** Shadow: largest chroma part of a pixel of a neutral gradient. */
+  shadowChroma: 28,
+  /** Shadow: largest step to a neighbor; beyond it the edge is hard. */
+  shadowSoft: 16,
+  /** Shadow: darkest value (largest channel) a shadow pixel may have. */
+  shadowDarkest: 70,
+  /** Shadow: smallest area, and smallest spread of values (or alpha), of one. */
+  shadowArea: 24,
+  shadowRange: 10,
+  /** Shadow: largest share of its pixels at one value; more is a flat fill. */
+  shadowFlat: 0.5,
+  /** Shadow: smallest share of its outline that lies against bare paper. */
+  shadowFade: 0.15,
+  /** An object this neutral and this smooth is shading, not a picture. */
+  shadingNeutral: 0.9,
+  shadingTexture: 0.5,
+  /** Shadow on the canvas: darkest color, largest alpha, largest alpha step. */
+  shadowInk: 80,
+  shadowAlpha: 250,
+  shadowAlphaStep: 24,
+  /** An object that is this much shadow is not a picture. */
+  shadowObject: 0.5,
   /** Smallest piece of ink that counts as a glyph. */
   pieceArea: 4,
   /** Width of the band around a kept region whose pixels are unmixed. */
@@ -310,6 +332,222 @@ export function analyzeRegions(
     );
   };
 
+  // --- 2b. Shadows ----------------------------------------------------------
+  // shadowKind: 0 none, 1 soft neutral gradient on opaque ground, 2 soft
+  // translucent dark on the canvas.
+  const shadowKind = new Uint8Array(n);
+  /** Output color (packed) of the pixels with shadowKind 1: the mapped paper. */
+  let shadowOut = new Int32Array(1);
+  let shadowCount = 0;
+  if (options.shadows !== false) {
+    // 2b-1. A drop shadow on paper is a neutral gradient that fades softly
+    // into the paper. Mapped like ink it would glow; it takes the mapped
+    // paper color instead. It is recognized as a connected patch of soft
+    // neutral steps that has some width, spans a range of values, is not
+    // mostly one value, and borders bare paper. Hard steps are never part of
+    // it, so borders, grid lines, the edges of flat gray fills and the cores
+    // of lines and text stay with the base mapping; a gradient fill inside a
+    // border does not touch the paper and stays as well.
+    if (hasPaper) {
+      // The exact paper color: the most common color of the paper bin.
+      const exact = new Uint32Array(512);
+      for (let i = 0, p = 0; i < n; i++, p += 4) {
+        if (!visible[i] || !light[i]) continue;
+        const r = data[p] as number;
+        const g = data[p + 1] as number;
+        const b = data[p + 2] as number;
+        if ((((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)) !== paperBin) continue;
+        exact[((r & 7) << 6) | ((g & 7) << 3) | (b & 7)]!++;
+      }
+      let best = 0;
+      for (let k = 1; k < 512; k++) if ((exact[k] as number) > (exact[best] as number)) best = k;
+      const exactR = ((paperBin >> 10) << 3) | (best >> 6);
+      const exactG = (((paperBin >> 5) & 31) << 3) | ((best >> 3) & 7);
+      const exactB = ((paperBin & 31) << 3) | (best & 7);
+      const paperOut = base.packed(exactR, exactG, exactB);
+      const barePaper = (i: number): boolean => {
+        const p = i * 4;
+        return (
+          visible[i] === 1 &&
+          Math.abs((data[p] as number) - exactR) <= 2 &&
+          Math.abs((data[p + 1] as number) - exactG) <= 2 &&
+          Math.abs((data[p + 2] as number) - exactB) <= 2
+        );
+      };
+
+      // Soft neutral pixels. A slow gradient changes only every few pixels;
+      // the flat pixels in between belong to it when a changing one is near.
+      const soft = new Uint8Array(n);
+      const changing = new Uint8Array(n);
+      const value = new Uint8Array(n);
+      let any = false;
+      for (let i = 0, p = 0; i < n; i++, p += 4) {
+        const e = edge[i] as number;
+        if (!visible[i] || e > REGION.shadowSoft) continue;
+        const r = data[p] as number;
+        const g = data[p + 1] as number;
+        const b = data[p + 2] as number;
+        const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
+        const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
+        if (mx - mn > REGION.shadowChroma || mx < REGION.shadowDarkest) continue;
+        soft[i] = 1;
+        value[i] = mx;
+        if (e >= variationMin) {
+          changing[i] = 1;
+          any = true;
+        }
+      }
+      if (any) {
+        const toChange = distanceTo(changing, width, height, 3);
+        for (let i = 0; i < n; i++) if ((toChange[i] as number) > 2) soft[i] = 0;
+        const parts = labelComponents(soft, width, height, 8);
+        const partDepth = depthInside(soft, width, height, 2);
+        const pCount = parts.count + 1;
+        const thick = new Uint8Array(pCount);
+        const lightestValue = new Uint8Array(pCount);
+        const darkestValue = new Uint8Array(pCount).fill(255);
+        const rim = new Int32Array(pCount);
+        const fades = new Int32Array(pCount);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const i = y * width + x;
+            const l = parts.labels[i] as number;
+            if (!l) continue;
+            if ((partDepth[i] as number) >= 2) thick[l] = 1;
+            const v = value[i] as number;
+            if (v > (lightestValue[l] as number)) lightestValue[l] = v;
+            if (v < (darkestValue[l] as number)) darkestValue[l] = v;
+            // Outline pixels, and those of them that lie against bare paper.
+            let outline = false;
+            let paperSide = false;
+            if (x > 0 && !soft[i - 1]) {
+              outline = true;
+              if (barePaper(i - 1)) paperSide = true;
+            }
+            if (x + 1 < width && !soft[i + 1]) {
+              outline = true;
+              if (barePaper(i + 1)) paperSide = true;
+            }
+            if (y > 0 && !soft[i - width]) {
+              outline = true;
+              if (barePaper(i - width)) paperSide = true;
+            }
+            if (y + 1 < height && !soft[i + width]) {
+              outline = true;
+              if (barePaper(i + width)) paperSide = true;
+            }
+            if (outline) rim[l]!++;
+            if (paperSide) fades[l]!++;
+          }
+        }
+        // Histogram of values for the parts that qualify so far.
+        const slot = new Int32Array(pCount).fill(-1);
+        let slots = 0;
+        for (let l = 1; l < pCount; l++) {
+          if (
+            thick[l] &&
+            (parts.areas[l] as number) >= REGION.shadowArea &&
+            (lightestValue[l] as number) - (darkestValue[l] as number) >= REGION.shadowRange &&
+            (fades[l] as number) >= (rim[l] as number) * REGION.shadowFade
+          )
+            slot[l] = slots++;
+        }
+        if (slots > 0) {
+          const hist = new Uint32Array(slots * 256);
+          for (let i = 0; i < n; i++) {
+            const l = parts.labels[i] as number;
+            if (l && (slot[l] as number) >= 0)
+              hist[(slot[l] as number) * 256 + (value[i] as number)]!++;
+          }
+          const accepted = new Uint8Array(pCount);
+          for (let l = 1; l < pCount; l++) {
+            const k = slot[l] as number;
+            if (k < 0) continue;
+            // Largest share of the part within a narrow band of values.
+            let window = 0;
+            let most = 0;
+            for (let v = 0; v < 256; v++) {
+              window += hist[k * 256 + v] as number;
+              if (v >= 7) window -= hist[k * 256 + v - 7] as number;
+              if (window > most) most = window;
+            }
+            if (most < (parts.areas[l] as number) * REGION.shadowFlat) accepted[l] = 1;
+          }
+          shadowOut = new Int32Array(1).fill(paperOut);
+          for (let i = 0; i < n; i++) {
+            if (accepted[parts.labels[i] as number]) {
+              shadowKind[i] = 1;
+              shadowCount++;
+            }
+          }
+        }
+      }
+    }
+    // 2b-2. A translucent dark shadow on the canvas would turn into a light
+    // haze. It keeps its color: dark on a dark page, it simply recedes. The
+    // anti-aliased edge of dark text is translucent too, but its alpha falls
+    // off within a pixel; a shadow's falls off slowly.
+    const haze = new Uint8Array(n);
+    let any = false;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        const p = i * 4;
+        const a = data[p + 3] as number;
+        if (a === 0 || a >= REGION.shadowAlpha) continue;
+        if (
+          (data[p] as number) > REGION.shadowInk ||
+          (data[p + 1] as number) > REGION.shadowInk ||
+          (data[p + 2] as number) > REGION.shadowInk
+        )
+          continue;
+        // A step up to an opaque neighbor is the object the shadow lies
+        // against; any other large step in alpha is an edge.
+        const hard = (q: number): boolean => {
+          const other = data[q] as number;
+          return other < REGION.shadowAlpha && Math.abs(a - other) > REGION.shadowAlphaStep;
+        };
+        if (
+          (x > 0 && hard(p - 1)) ||
+          (x + 1 < width && hard(p + 7)) ||
+          (y > 0 && hard(p - width * 4 + 3)) ||
+          (y + 1 < height && hard(p + width * 4 + 3))
+        )
+          continue;
+        haze[i] = 1;
+        any = true;
+      }
+    }
+    if (any) {
+      const parts = labelComponents(haze, width, height, 8);
+      const partDepth = depthInside(haze, width, height, 2);
+      const pCount = parts.count + 1;
+      const thick = new Uint8Array(pCount);
+      const most = new Uint8Array(pCount);
+      const least = new Uint8Array(pCount).fill(255);
+      for (let i = 0; i < n; i++) {
+        const l = parts.labels[i] as number;
+        if (!l) continue;
+        if ((partDepth[i] as number) >= 2) thick[l] = 1;
+        const a = data[i * 4 + 3] as number;
+        if (a > (most[l] as number)) most[l] = a;
+        if (a < (least[l] as number)) least[l] = a;
+      }
+      for (let i = 0; i < n; i++) {
+        const l = parts.labels[i] as number;
+        if (
+          l &&
+          thick[l] &&
+          (parts.areas[l] as number) >= REGION.shadowArea &&
+          (most[l] as number) - (least[l] as number) >= REGION.shadowRange
+        ) {
+          shadowKind[i] = 2;
+          shadowCount++;
+        }
+      }
+    }
+  }
+
   // --- 3. Solid objects: opening of the non-ground --------------------------
   // Small pockets of ground walled in by content (a monitor's screen inside
   // its thin bezel) belong to the object around them: without them the thin
@@ -338,7 +576,10 @@ export function analyzeRegions(
   const bodyDepth = depthInside(bodyMask, width, height, radius + 1);
   // Thickness is judged without the pockets: a bold "o" with its counter
   // filled in is still only as thick as its stroke.
-  const solidDepth = depthInside(solidMask, width, height, REGION.pictureDepth);
+  // Nor does a shadow add to it: the shaded strip under a box is not a body.
+  const firm = solidMask.slice();
+  for (let i = 0; i < n; i++) if (shadowKind[i]) firm[i] = 0;
+  const solidDepth = depthInside(firm, width, height, REGION.pictureDepth);
   const core = new Uint8Array(n);
   for (let i = 0; i < n; i++) if ((bodyDepth[i] as number) > radius) core[i] = 1;
   const toCore = distanceTo(core, width, height, radius + 1);
@@ -351,6 +592,8 @@ export function analyzeRegions(
   const oVariation = new Int32Array(count);
   const oTexture = new Int32Array(count);
   const oSeed = new Int32Array(count);
+  const oShadow = new Int32Array(count);
+  const oNeutral = new Int32Array(count);
   const textureMin = variationMin + 5;
   const oDepth = new Uint8Array(count);
   const oLeft = new Int32Array(count).fill(width);
@@ -366,6 +609,16 @@ export function analyzeRegions(
       if ((edge[i] as number) >= variationMin) oVariation[l]!++;
       if ((edge[i] as number) >= textureMin) oTexture[l]!++;
       if (seed[i] === 2) oSeed[l]!++;
+      if (shadowKind[i]) oShadow[l]!++;
+      {
+        const p = i * 4;
+        const r = data[p] as number;
+        const g = data[p + 1] as number;
+        const b = data[p + 2] as number;
+        const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
+        const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
+        if (mx - mn <= REGION.shadowChroma) oNeutral[l]!++;
+      }
       if ((solidDepth[i] as number) > (oDepth[l] as number)) oDepth[l] = solidDepth[i] as number;
       if (x < (oLeft[l] as number)) oLeft[l] = x;
       if (x > (oRight[l] as number)) oRight[l] = x;
@@ -384,7 +637,13 @@ export function analyzeRegions(
       (oDepth[l] as number) >= REGION.pictureDepth &&
       (oVariation[l] as number) >= area * REGION.pictureVariation &&
       // All vivid and readable: a (gradient) fill, handled as one below.
-      (oSeed[l] as number) < area * 0.9
+      (oSeed[l] as number) < area * 0.9 &&
+      (oShadow[l] as number) < area * REGION.shadowObject &&
+      // Gray and smooth: the shaded side of a box or a strong shadow.
+      !(
+        (oNeutral[l] as number) >= area * REGION.shadingNeutral &&
+        (oTexture[l] as number) < area * REGION.shadingTexture
+      )
     ) {
       candidate[l] = 1;
       candidatePixels += area;
@@ -752,10 +1011,16 @@ export function analyzeRegions(
     const p = i * 4;
     return base.packed(data[p] as number, data[p + 1] as number, data[p + 2] as number);
   };
+  const shadowTo = shadowOut[0] as number;
   for (let i = 0; i < n; i++) {
     const inside = depth[i] as number;
     if (inside > REGION.fringe) {
       keep[i] = 1;
+      continue;
+    }
+    if (inside === 0 && shadowKind[i]) {
+      if (shadowKind[i] === 2) keep[i] = 1;
+      else if (shadowTo !== packed(i)) overrides.push(i, shadowTo);
       continue;
     }
     const outside = away[i] as number;
@@ -830,7 +1095,8 @@ export function analyzeRegions(
     }
     if (picture && !insideKept) continue;
     const share = 1 - Math.max(0, a);
-    const mapped = base.packed(gr, gg, gb);
+    // Ground that is a shadow goes where the shadow goes.
+    const mapped = shadowKind[gAt] === 1 ? shadowTo : base.packed(gr, gg, gb);
     const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
     const out =
       (clamp(pr + share * ((mapped >> 16) - gr)) << 16) |
@@ -859,7 +1125,7 @@ export function analyzeRegions(
     inkEntangled: 0,
     inkStandalone: 0,
     keptDim: 0,
-    shadow: 0,
+    shadow: shadowCount,
     inkPieces: 0,
     canvasRim: 0,
     canvasRimLight: 0,
@@ -889,7 +1155,7 @@ export function analyzeRegions(
       stats.paper++;
       continue;
     }
-    if (!dim[i]) continue;
+    if (!dim[i] || shadowKind[i]) continue;
     stats.ink++;
     inkMask[i] = 1;
     const l = objects.labels[i] as number;
@@ -906,7 +1172,6 @@ export function analyzeRegions(
       if (area >= REGION.pieceArea && area <= largest) stats.inkPieces++;
     }
   }
-  void options;
 
   return {
     width,
