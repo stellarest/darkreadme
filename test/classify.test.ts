@@ -1,0 +1,227 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { describe, expect, it } from 'vitest';
+import { CONFIDENCE_THRESHOLD, decide } from '../src/classify/decide.js';
+import { classifyImage } from '../src/classify/index.js';
+import { isPhotoTile, measure } from '../src/classify/metrics.js';
+import type { ImageMetrics } from '../src/types.js';
+import { fixture, FIXTURES } from './helpers.js';
+
+const expected = JSON.parse(readFileSync(join(FIXTURES, 'expected.json'), 'utf8')) as Record<
+  string,
+  { decision: string; reason: string }
+>;
+
+describe('fixture verdicts', () => {
+  it('has an expectation for every fixture image and no stale entries', () => {
+    const images = readdirSync(FIXTURES)
+      .filter((f) => f !== 'expected.json' && !f.startsWith('.'))
+      .sort();
+    expect(Object.keys(expected).sort()).toEqual(images);
+  });
+
+  it.each(Object.entries(expected))('%s', async (name, want) => {
+    const got = await classifyImage(await fixture(name));
+    expect({ decision: got.decision, reason: got.reason }).toEqual(want);
+    expect(got.confidence).toBeGreaterThanOrEqual(0);
+    expect(got.confidence).toBeLessThanOrEqual(1);
+    if (got.decision === 'convert')
+      expect(got.confidence).toBeGreaterThanOrEqual(CONFIDENCE_THRESHOLD);
+    // Every decision that looked at pixels carries the metrics behind it.
+    if (got.reason !== 'unsupported' && got.reason !== 'already-themed')
+      expect(got.metrics).toBeDefined();
+  });
+
+  it('says why unsupported inputs are unsupported', async () => {
+    const detail = async (name: string) => (await classifyImage(await fixture(name))).detail;
+    expect(await detail('animated.gif')).toBe('animated');
+    expect(await detail('animated.webp')).toBe('animated');
+    expect(await detail('animated.png')).toBe('animated');
+    expect(await detail('icon-12.png')).toBe('tiny');
+    expect(await detail('svg-embedded-raster.svg')).toBe('svg: embedded-image');
+    expect(await detail('svg-color-filter.svg')).toBe('svg: color-filter');
+    expect(await detail('svg-foreign-object.svg')).toBe('svg: foreign-object');
+  });
+});
+
+describe('classifyImage on bad input', () => {
+  it('never throws: unreadable bytes are unsupported', async () => {
+    for (const bytes of [
+      Buffer.alloc(0),
+      Buffer.from('not an image'),
+      Buffer.from('<svg><rect fill="red></svg>'),
+    ]) {
+      const got = await classifyImage(bytes);
+      expect(got.decision).toBe('skip');
+      expect(got.reason).toBe('unsupported');
+      expect(got.detail).toMatch(/^unreadable/);
+    }
+  });
+
+  it('skips static GIFs (format out of scope) and tiny SVGs', async () => {
+    const gif = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#fff' } })
+      .gif()
+      .toBuffer();
+    expect(await classifyImage(gif)).toMatchObject({
+      decision: 'skip',
+      reason: 'unsupported',
+      detail: 'format: gif',
+    });
+    const svg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><path d="M0,0h12v12z"/></svg>',
+    );
+    expect(await classifyImage(svg)).toMatchObject({
+      decision: 'skip',
+      reason: 'unsupported',
+      detail: 'tiny',
+    });
+  });
+
+  it('detects SVG by content even with an XML prolog', async () => {
+    const svg = Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>',
+    );
+    expect((await classifyImage(svg)).kind).toBe('svg');
+  });
+});
+
+describe('metrics', () => {
+  const solid = async (background: string, width = 64, height = 64) => {
+    const { data, info } = await sharp({ create: { width, height, channels: 4, background } })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    return measure({ data, width: info.width, height: info.height });
+  };
+
+  it('measures a white image as light, flat and uniform', async () => {
+    const m = await solid('#ffffff');
+    expect(m).toMatchObject({
+      visibleShare: 1,
+      borderLightShare: 1,
+      borderDarkShare: 0,
+      lightShare: 1,
+      darkShare: 0,
+      flatShare: 1,
+      photoTiles: 0,
+      colors90: 1,
+    });
+  });
+
+  it('measures a transparent image as invisible', async () => {
+    const m = await solid('#00000000');
+    expect(m.visibleShare).toBe(0);
+    expect(m.borderTransparentShare).toBe(1);
+  });
+
+  it('separates photographic tiles from compressed hard edges', () => {
+    expect(isPhotoTile(0.7, 0.0, 0.2)).toBe(true); // texture
+    expect(isPhotoTile(0.7, 0.0, 0.9)).toBe(true); // fine noise around one color
+    expect(isPhotoTile(0.6, 0.1, 0.8)).toBe(false); // text with JPEG ringing
+    expect(isPhotoTile(0.2, 0.1, 0.8)).toBe(false); // clean text
+    expect(isPhotoTile(0.0, 0.0, 1.0)).toBe(false); // flat fill
+  });
+});
+
+describe('decide', () => {
+  const base: ImageMetrics = {
+    width: 800,
+    height: 600,
+    visibleShare: 1,
+    borderTransparentShare: 0,
+    borderLightShare: 1,
+    borderDarkShare: 0,
+    borderUniformity: 1,
+    lightShare: 0.9,
+    darkShare: 0.05,
+    dimShare: 0.05,
+    vividShare: 0.02,
+    meanLightness: 0.92,
+    top8Share: 0.97,
+    colors90: 2,
+    flatShare: 0.95,
+    softShare: 0.02,
+    sharpShare: 0.03,
+    tiles: 450,
+    photoTiles: 0,
+    photoTileShare: 0,
+  };
+  const with_ = (patch: Partial<ImageMetrics>) => decide({ ...base, ...patch });
+
+  it('converts a clean light graphic with full confidence', () => {
+    expect(with_({})).toMatchObject({
+      decision: 'convert',
+      reason: 'light-background',
+      confidence: 1,
+    });
+  });
+
+  it('is conservative: weak light-background evidence becomes uncertain', () => {
+    expect(with_({ borderLightShare: 0.72, lightShare: 0.42 })).toMatchObject({
+      decision: 'skip',
+      reason: 'uncertain',
+    });
+    expect(with_({ borderLightShare: 0.6 })).toMatchObject({
+      decision: 'skip',
+      reason: 'uncertain',
+    });
+    expect(with_({ flatShare: 0.4 })).toMatchObject({ decision: 'skip', reason: 'uncertain' });
+  });
+
+  it('lets photographic content win over everything else', () => {
+    expect(with_({ photoTiles: 300, photoTileShare: 0.67 })).toMatchObject({
+      decision: 'skip',
+      reason: 'photo',
+    });
+    expect(with_({ photoTiles: 20, photoTileShare: 0.044 })).toMatchObject({
+      decision: 'skip',
+      reason: 'mixed-content',
+    });
+  });
+
+  it('does not call one or two noisy tiles mixed content, but trusts the image less', () => {
+    const got = with_({ photoTiles: 2, photoTileShare: 0.0044 });
+    expect(got.decision).toBe('convert');
+    expect(got.confidence).toBeLessThan(1);
+  });
+
+  it('confidence never decreases as the evidence gets stronger', () => {
+    let previous = 0;
+    for (let light = 0.4; light <= 1.0001; light += 0.05) {
+      const c = with_({ lightShare: light }).confidence;
+      expect(c).toBeGreaterThanOrEqual(previous);
+      previous = c;
+    }
+  });
+
+  it('treats transparent images by how their content reads on a dark page', () => {
+    const floating = {
+      borderTransparentShare: 1,
+      visibleShare: 0.2,
+      borderLightShare: 0,
+      lightShare: 0,
+    };
+    expect(with_({ ...floating, dimShare: 0.95, darkShare: 0.95 })).toMatchObject({
+      decision: 'convert',
+      reason: 'dark-on-transparent',
+    });
+    expect(with_({ ...floating, dimShare: 0.02, darkShare: 0.01 })).toMatchObject({
+      decision: 'skip',
+      reason: 'theme-neutral',
+    });
+    expect(with_({ ...floating, dimShare: 0, darkShare: 0, lightShare: 0.9 })).toMatchObject({
+      decision: 'skip',
+      reason: 'already-dark',
+    });
+    // dark outlines plus light areas: could be a mascot or a sticker, do not guess
+    expect(with_({ ...floating, dimShare: 0.5, darkShare: 0.5, lightShare: 0.4 })).toMatchObject({
+      decision: 'skip',
+      reason: 'uncertain',
+    });
+    // some dark content and many colors: not clearly a logo
+    expect(with_({ ...floating, dimShare: 0.3, darkShare: 0.3, top8Share: 0.5 })).toMatchObject({
+      decision: 'skip',
+      reason: 'uncertain',
+    });
+  });
+});

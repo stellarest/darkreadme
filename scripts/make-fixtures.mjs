@@ -716,8 +716,8 @@ async function main() {
     'svg-mask.svg',
     320,
     160,
-    `<defs><mask id="hole"><rect width="320" height="160" fill="white"/><circle cx="160" cy="80" r="30" fill="black"/><rect x="20" y="20" width="40" height="20"/></mask></defs>` +
-      `<rect width="320" height="160" fill="#ffffff"/><rect x="20" y="20" width="280" height="120" rx="12" fill="#24292f" mask="url(#hole)"/>`,
+    `<defs><mask id="hole"><rect width="320" height="160" fill="white"/><circle cx="160" cy="80" r="30" fill="black"/><rect x="60" y="30" width="40" height="20"/></mask></defs>` +
+      `<rect width="320" height="160" fill="#ffffff"/><rect x="60" y="30" width="200" height="100" rx="12" fill="#24292f" mask="url(#hole)"/>`,
   );
   await svgFile(
     'svg-dark.svg',

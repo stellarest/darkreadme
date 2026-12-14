@@ -1,0 +1,71 @@
+/** Shared result types. */
+
+export type Decision = 'convert' | 'skip';
+
+/** Reason codes from SPEC 4.2, plus `excluded` / `forced` for user overrides. */
+export type ReasonCode =
+  | 'light-background'
+  | 'dark-on-transparent'
+  | 'photo'
+  | 'already-dark'
+  | 'theme-neutral'
+  | 'mixed-content'
+  | 'uncertain'
+  | 'unsupported'
+  | 'already-themed'
+  | 'adopted'
+  | 'excluded'
+  | 'forced';
+
+export interface Classification {
+  decision: Decision;
+  reason: ReasonCode;
+  /** 0..1: how sure the classifier is of this decision. */
+  confidence: number;
+  /** Free-form specifics, e.g. `animated`, `svg:embedded-image`, `border not light`. */
+  detail?: string;
+  /** The measurements the decision was based on, when the image could be read. */
+  metrics?: ImageMetrics;
+}
+
+/** Measurements taken from the pixels of an image. All shares are 0..1. */
+export interface ImageMetrics {
+  width: number;
+  height: number;
+  /** Pixels with alpha >= 128, as a share of all pixels. */
+  visibleShare: number;
+  /** Share of the outer border ring that is transparent. */
+  borderTransparentShare: number;
+  /** Of the visible border pixels: share that is light (OKLab L >= 0.85). */
+  borderLightShare: number;
+  /** Of the visible border pixels: share that is dark (L <= 0.35). */
+  borderDarkShare: number;
+  /** Of the visible border pixels: share of the single most common color. */
+  borderUniformity: number;
+  /** Of the visible pixels: share that is light (L >= 0.85). */
+  lightShare: number;
+  /** Of the visible pixels: share that is dark (L <= 0.35). */
+  darkShare: number;
+  /** Of the visible pixels: share too dark to read on a dark page (L <= 0.45). */
+  dimShare: number;
+  /** Of the visible pixels: share with noticeable chroma (C >= 0.1). */
+  vividShare: number;
+  /** Mean OKLab lightness of the visible pixels. */
+  meanLightness: number;
+  /** Palette concentration: share of visible pixels in the 8 most common colors. */
+  top8Share: number;
+  /** Number of distinct (5 bits per channel) colors needed to cover 90% of visible pixels. */
+  colors90: number;
+  /** Neighboring pixel pairs that are (nearly) equal. */
+  flatShare: number;
+  /** Neighboring pixel pairs that differ moderately: gradients, texture, noise. */
+  softShare: number;
+  /** Neighboring pixel pairs that differ strongly: hard edges. */
+  sharpShare: number;
+  /** Tiles analyzed (those with enough visible pixels). */
+  tiles: number;
+  /** Tiles that look photographic. */
+  photoTiles: number;
+  /** photoTiles / tiles. */
+  photoTileShare: number;
+}
