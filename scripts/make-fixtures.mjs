@@ -734,6 +734,54 @@ function gradientMark() {
 // Geometry used by test/fixtures-kept.test.ts: keep the two in step.
 
 /** Colored boxes with black text on a transparent canvas, joined by black connectors. */
+// --- round 6: drop shadows on paper ------------------------------------------
+// Boxes with soft drop shadows on white paper, as diagram tools export them
+// (the kind of the system-design-primer diagrams). test/raster.test.ts checks
+// the places of the shadows; its rectangles follow this geometry.
+function shadowDiagram() {
+  const label = (x, y, s) => text(x, y, s, { size: 17, fill: '#111', anchor: 'middle' });
+  return (
+    `<defs>` +
+    `<filter id="drop" x="-30%" y="-30%" width="160%" height="180%"><feGaussianBlur in="SourceAlpha" stdDeviation="5"/><feOffset dx="2" dy="5"/><feComponentTransfer><feFuncA type="linear" slope="0.55"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>` +
+    `<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f4f4"/><stop offset="1" stop-color="#9a9a9a"/></linearGradient>` +
+    `<marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#111"/></marker>` +
+    `</defs>` +
+    `<rect width="640" height="380" fill="#ffffff"/>` +
+    `<g filter="url(#drop)" stroke="#222" stroke-width="2">` +
+    `<rect x="50" y="60" width="130" height="70" rx="18" fill="#ffffff"/>` +
+    `<rect x="50" y="230" width="130" height="70" rx="18" fill="#ffffff"/>` +
+    `<rect x="400" y="50" width="130" height="80" fill="url(#shade)"/>` +
+    `<ellipse cx="465" cy="265" rx="80" ry="45" fill="#ffffff"/>` +
+    `</g>` +
+    `<g stroke="#111" stroke-width="2" fill="none" marker-end="url(#tip)">` +
+    `<path d="M184,95 H396"/><path d="M184,265 H381"/><path d="M465,134 V216"/>` +
+    `</g>` +
+    label(115, 101, 'Client') +
+    label(115, 271, 'Client') +
+    label(465, 96, 'Primary') +
+    label(465, 271, 'Replica') +
+    text(290, 84, 'writes', { size: 14, fill: '#111', anchor: 'middle' }) +
+    text(282, 254, 'reads', { size: 14, fill: '#111', anchor: 'middle' }) +
+    text(476, 180, 'replication', { size: 14, fill: '#111' })
+  );
+}
+
+/** The image with the faint gray noise of a re-saved export on every pixel. */
+async function withPaperNoise(png, seed) {
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const rand = mulberry32(seed);
+  for (let p = 0; p < data.length; p += 4) {
+    const d = Math.floor(rand() * 3);
+    if (data[p] < 8 || data[p + 1] < 8 || data[p + 2] < 8) continue;
+    data[p] -= d;
+    data[p + 1] -= d;
+    data[p + 2] -= d;
+  }
+  return sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
 function boxesOnCanvas() {
   const box = (x, y, fill, label) =>
     `<rect x="${x}" y="${y}" width="150" height="64" rx="6" fill="${fill}"/>` +
@@ -1361,6 +1409,13 @@ async function main() {
       .toBuffer(),
   );
   await save('scales.json', JSON.stringify(scaleGeometry) + '\n');
+
+  // drop shadows on paper (round 6)
+  const shadows = await render(svgDoc(640, 380, shadowDiagram()))
+    .png()
+    .toBuffer();
+  await save('diagram-shadow.png', shadows);
+  await save('diagram-shadow-noisy.png', await withPaperNoise(shadows, 61));
 
   // signals disagree
   await save(

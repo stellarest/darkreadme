@@ -59,5 +59,7 @@
   "heatmap-legend.png": { "decision": "convert", "reason": "light-background" },
   "chart-categorical.png": { "decision": "convert", "reason": "light-background" },
   "diagram-pastel.png": { "decision": "convert", "reason": "light-background" },
-  "logo-gradient-mark.png": { "decision": "convert", "reason": "dark-on-transparent" }
+  "logo-gradient-mark.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "diagram-shadow.png": { "decision": "convert", "reason": "light-background" },
+  "diagram-shadow-noisy.png": { "decision": "convert", "reason": "light-background" }
 }

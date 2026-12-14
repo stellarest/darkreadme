@@ -263,3 +263,73 @@ describe('kept regions in the fixtures', () => {
     expect(changed(before, after, [522, 62, 20, 256])).toBe(20 * 256);
   });
 });
+
+// Drop shadows: mapped like ink they would glow around their objects. The
+// rectangles are places where only the shadow lies, a few pixels outside the
+// outline of an object (scripts/make-fixtures.mjs: shadowDiagram, screenshotWithShadow).
+describe('shadows in the fixtures', () => {
+  /** The largest amount by which a pixel of the box, over the dark page, exceeds the page. */
+  function aboveBackground(image: RgbaImage, [x, y, w, h]: Box): number {
+    let most = -255;
+    for (let yy = y; yy < y + h; yy++) {
+      for (let xx = x; xx < x + w; xx++) {
+        const [r, g, b, a] = at(image, xx, yy);
+        [r, g, b].forEach((v, k) => {
+          const shown = Math.round(
+            ((v as number) * a + (DEFAULT_BG[k] as number) * (255 - a)) / 255,
+          );
+          most = Math.max(most, shown - (DEFAULT_BG[k] as number));
+        });
+      }
+    }
+    return most;
+  }
+  /** The darkest value of the box in the original, over white. */
+  function darkest(image: RgbaImage, [x, y, w, h]: Box): number {
+    let least = 255;
+    for (let yy = y; yy < y + h; yy++) {
+      for (let xx = x; xx < x + w; xx++) {
+        const [r, , , a] = at(image, xx, yy);
+        least = Math.min(least, Math.round((r * a + 255 * (255 - a)) / 255));
+      }
+    }
+    return least;
+  }
+
+  // Below the two rounded boxes, below the gradient box on both sides of the
+  // arrow that leaves it, and below the ellipse.
+  const ON_PAPER: Box[] = [
+    [70, 135, 90, 12],
+    [70, 305, 90, 12],
+    [410, 135, 40, 12],
+    [485, 135, 35, 12],
+    [445, 316, 40, 10],
+  ];
+
+  it.each(['diagram-shadow.png', 'diagram-shadow-noisy.png'])(
+    '%s: the place of a shadow is not lighter than the background',
+    async (name) => {
+      const { before, after } = await convert(name);
+      for (const box of ON_PAPER) {
+        // There is a shadow there: clearly darker than the paper.
+        expect(darkest(before, box), `${name} ${box.join(',')}`).toBeLessThan(215);
+        // Paper that is not quite white comes out a touch above the page; a glow is far above.
+        expect(aboveBackground(after, box), `${name} ${box.join(',')}`).toBeLessThanOrEqual(4);
+      }
+      // The same holds where the shadow fades out, well below the boxes.
+      expect(aboveBackground(after, [60, 147, 110, 14])).toBeLessThanOrEqual(4);
+      expect(aboveBackground(after, [405, 147, 45, 14])).toBeLessThanOrEqual(4);
+      // The outline and the label of a box are still drawn.
+      expect(contrast(extreme(after, [100, 85, 40, 24], false), DEFAULT_BG)).toBeGreaterThan(7);
+      expect(contrast(extreme(after, [45, 80, 10, 20], false), DEFAULT_BG)).toBeGreaterThan(4.5);
+    },
+  );
+
+  it('screenshot-shadow.png: the shadow of the window stays dark on the canvas', async () => {
+    const { before, after } = await convert('screenshot-shadow.png');
+    // Below the window (40..600 x 30..370), where its shadow is strongest.
+    const below: Box = [100, 376, 440, 16];
+    expect(darkest(before, below)).toBeLessThan(215);
+    expect(aboveBackground(after, below)).toBeLessThanOrEqual(0);
+  });
+});
