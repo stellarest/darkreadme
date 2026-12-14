@@ -304,7 +304,8 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
   image is skipped.
 - **Color scales** (heatmaps, sequential legends) keep their order, but their
   lightness runs the other way: "darker means more" becomes "lighter means
-  more".
+  more". The dark steps of a scale also end up closer together than they
+  were, because each one is lightened only until it reads.
 - **A color that is too dark to read can end up slightly different in two
   places.** A line or a word in such a color is lightened until it reads,
   while a solid swatch of the same color is kept exactly as it is. In the

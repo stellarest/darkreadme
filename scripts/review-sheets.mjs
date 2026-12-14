@@ -1,7 +1,7 @@
 // Builds the review evidence for a round: contact sheets, results.json and
 // summary.md under notes/review/<round>/ (git-ignored).
 //
-// Usage: npm run review [-- <round> [<previous round>]]   (default: round-3a round-2a)
+// Usage: npm run review [-- <round> [<previous round>]]   (default: round-4 round-3a)
 //
 // Each sheet row is one image. Columns, left to right:
 //   1. original on a white page (#ffffff)
@@ -22,13 +22,16 @@
 //
 // Zoom sheets (zoom-NN.png) show boundary-critical cases at 400%: the
 // original, the previous engine's result and this engine's result. The window
-// of each case is not picked by hand: it is the one where the two results
+// of a case is not picked by hand: it is the one where the two results
 // differ most, or, when they do not differ, the one with the most kept-region
-// outline, shadow and pale-texture pixels. SVGs are zoomed on a rendering.
+// outline, shadow and pale-texture pixels. The exception is a case whose
+// round checklist names a part of the image (a logo inside a diagram, a
+// chart legend): its window is written down in ZOOM_CASES and the sheet says
+// "by checklist". SVGs are zoomed on a rendering.
 //
-// Nothing here is curated: fixtures are all shown, corpus images are all
-// shown while they fit (otherwise sampled evenly across verdicts in a fixed
-// order), and results are never retouched.
+// Nothing here is curated: fixtures and the README's demo images are all
+// shown, corpus images are all shown while they fit (otherwise sampled evenly
+// across verdicts in a fixed order), and results are never retouched.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -47,8 +50,8 @@ import {
 } from '../dist/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ROUND = process.argv[2] ?? 'round-3a';
-const PREVIOUS = process.argv[3] ?? 'round-2a';
+const ROUND = process.argv[2] ?? 'round-4';
+const PREVIOUS = process.argv[3] ?? 'round-3a';
 const OUT = join(ROOT, 'notes', 'review', ROUND);
 /** Short name of the previous round, as it appears on the sheets: "2A". */
 const PREV = PREVIOUS.replace(/^round-/, '').toUpperCase();
@@ -76,12 +79,32 @@ const transform = createDarkTransform();
 
 // Zoom cases: images where the boundary of a kept region, or a shadow,
 // decides whether the result is acceptable. The list follows the checklist of
-// the round; the window inside each image is chosen by `zoomWindow`.
+// the round; the window inside each image is chosen by `zoomWindow`, unless
+// the checklist names a part of the image: then `focus` is that part.
 const ZOOM_SCALE = 4;
 const ZOOM_WIDTH = 232;
 const ZOOM_HEIGHT = 132;
 const ZOOMS_PER_SHEET = 3;
 const ZOOM_CASES = [
+  // The checklist of round 4: the two demo logos, the legend of the demo
+  // chart, the shared SVG color, the two icons that are lifted, not kept.
+  'docs/images/logo.png',
+  { label: 'docs/images/architecture.png', focus: { left: 8, top: 0 }, part: 'the Lumen logo' },
+  { label: 'docs/images/chart.png', focus: { left: 66, top: 308 }, part: 'the legend' },
+  'docs/images/chart.png',
+  {
+    label: 'corpus/traefik__traefik/docs/content/assets/img/traefik-architecture.png',
+    focus: { left: 2792, top: 808 },
+    part: 'the Docker whale (the window of round 3A)',
+  },
+  {
+    label: 'corpus/dapr__dapr/img/overview.png',
+    focus: { left: 744, top: 572 },
+    part: 'the PostgreSQL elephant (the window of round 3A)',
+  },
+  // Holes of kept fills, and colors that are lifted only as far as needed.
+  'fixtures/shapes-holes.png',
+  'fixtures/lines-blue.png',
   // The targets of round 3A.
   'corpus/google-research__vision_transformer/mixer_figure.png',
   'corpus/NVlabs__stylegan3/docs/avg_spectra_screen0_half.png',
@@ -223,6 +246,16 @@ async function attachVariants(entries, previousVerdicts) {
   for (const entry of entries) {
     entry.variant = await tryConvert(convertImage, entry.bytes, transform);
     entry.previousVerdict = previousVerdicts?.get(entry.label) ?? null;
+    // An image the previous round did not record (a new fixture, a demo
+    // image) is classified with that round's engine.
+    if (!entry.previousVerdict && previousEngine) {
+      try {
+        const { decision, reason, confidence } = await previousEngine.classifyImage(entry.bytes);
+        entry.previousVerdict = { decision, reason, confidence, byEngine: true };
+      } catch {
+        entry.previousVerdict = null;
+      }
+    }
     entry.previousVariant = previousEngine
       ? await tryConvert(
           previousEngine.convertImage,
@@ -404,7 +437,12 @@ async function writeZooms(entries) {
   const byLabel = new Map(entries.map((e) => [e.label, e]));
   const base = createBaseMapping();
   const panels = [];
-  for (const label of ZOOM_CASES) {
+  for (const zoomCase of ZOOM_CASES) {
+    const {
+      label,
+      focus = null,
+      part = null,
+    } = typeof zoomCase === 'string' ? { label: zoomCase } : zoomCase;
     const entry = byLabel.get(label);
     if (!entry) {
       console.log(`zoom: ${label} is not available`);
@@ -451,7 +489,16 @@ async function writeZooms(entries) {
     }
     const inspect = {};
     const plan = analyzeRegions(image, base, { canvasIslands: isSvg(entry), inspect });
-    const window = zoomWindow(image, plan, inspect.pale ?? null, differs);
+    const width = Math.min(ZOOM_WIDTH, image.width);
+    const height = Math.min(ZOOM_HEIGHT, image.height);
+    const window = focus
+      ? {
+          left: Math.max(0, Math.min(focus.left, image.width - width)),
+          top: Math.max(0, Math.min(focus.top, image.height - height)),
+          width,
+          height,
+        }
+      : zoomWindow(image, plan, inspect.pale ?? null, differs);
     const crop = (pixels, background) =>
       sharp(pixels.data, { raw: { width: pixels.width, height: pixels.height, channels: 4 } })
         .extract(window)
@@ -463,7 +510,7 @@ async function writeZooms(entries) {
       label,
       entry,
       window,
-      windowBy: differs ? 'difference' : 'outline',
+      windowBy: focus ? `checklist: ${part}` : differs ? 'difference' : 'outline',
       original: await crop(image, WHITE),
       previous: previous ? await crop(previous, DARK) : null,
       result: await crop(result, DARK),
@@ -492,7 +539,7 @@ async function writeZooms(entries) {
               (previousEngine
                 ? `left: original on white | middle: ${PREV} engine on dark | right: this engine on dark`
                 : 'left: original on white | right: this engine on dark') +
-              ' (forced when the verdict is SKIP). Window: where the two results differ most, else most kept-region outline, pale texture and shadow pixels.',
+              ' (forced when the verdict is SKIP). Window: where the two results differ most, else most kept-region outline, pale texture and shadow pixels; "by checklist": the named part.',
             y: 46,
             size: 15,
             fill: '#59636e',
@@ -579,11 +626,11 @@ function verdictChanges(entries, before) {
   const changed = [];
   let added = 0;
   for (const entry of entries) {
-    const old = before.get(entry.label);
-    if (!old) {
-      added++;
-      continue;
-    }
+    // An image the previous round did not record is compared with the verdict
+    // of that round's engine, when there is a build of it.
+    const old = before.get(entry.label) ?? entry.previousVerdict;
+    if (!before.has(entry.label)) added++;
+    if (!old) continue;
     if (old.decision !== entry.decision || old.reason !== entry.reason)
       changed.push({ entry, old });
   }
@@ -620,6 +667,23 @@ async function fixtureEntries() {
       expected: expected[name],
       matchesExpected:
         expected[name].decision === result.decision && expected[name].reason === result.reason,
+    });
+  }
+  return entries;
+}
+
+/** The images of this repository's README: what a visitor sees first. */
+async function demoEntries() {
+  const dir = join(ROOT, 'docs', 'images');
+  const entries = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (!/\.(png|jpe?g|webp|svg)$/i.test(name) || /\.dark\.[a-z]+$/i.test(name)) continue;
+    const bytes = await readFile(join(dir, name));
+    entries.push({
+      set: 'demo',
+      label: `docs/images/${name}`,
+      bytes,
+      ...(await classifyImage(bytes)),
     });
   }
   return entries;
@@ -709,29 +773,35 @@ async function main() {
   // Sheets and results are regenerated; hand-written observations.md is kept.
   await mkdir(OUT, { recursive: true });
   for (const name of readdirSync(OUT))
-    if (/^(fixtures|corpus|zoom)-\d+\.png$/.test(name)) await rm(join(OUT, name));
+    if (/^(fixtures|demo|corpus|zoom)-\d+\.png$/.test(name)) await rm(join(OUT, name));
 
   const fixtures = await fixtureEntries();
+  const demo = await demoEntries();
   const corpus = await corpusEntries();
   const shown = sample(corpus.local, MAX_CORPUS_SHEETS * ROWS_PER_SHEET);
   const before = previousVerdicts();
   if (!previousEngine) console.log(`no ${PREV} engine build at ${PREVIOUS_ENGINE}`);
-  await attachVariants([...fixtures, ...corpus.local], before);
+  await attachVariants([...fixtures, ...demo, ...corpus.local], before);
 
   const fixtureSheets = await writeSheets('fixtures', 'fixtures (synthetic, all shown)', fixtures);
+  const demoSheets = await writeSheets(
+    'demo',
+    'demo (docs/images: the images of the README, as the classifier sees each file alone)',
+    demo,
+  );
   const corpusSheets = await writeSheets(
     'corpus',
     `corpus (real READMEs; ${shown.length} of ${corpus.local.length} local images${shown.length < corpus.local.length ? ', sampled evenly across verdicts' : ''})`,
     shown,
   );
 
-  const zoomSheets = await writeZooms([...fixtures, ...corpus.local]);
-  const changes = verdictChanges([...fixtures, ...corpus.local], before);
+  const zoomSheets = await writeZooms([...fixtures, ...demo, ...corpus.local]);
+  const changes = verdictChanges([...fixtures, ...demo, ...corpus.local], before);
 
   const sheetOf = new Map();
-  for (const sheet of [...fixtureSheets, ...corpusSheets])
+  for (const sheet of [...fixtureSheets, ...demoSheets, ...corpusSheets])
     for (const label of sheet.rows) sheetOf.set(label, sheet.name);
-  const all = [...fixtures, ...corpus.local, ...corpus.other].map((e) => ({
+  const all = [...fixtures, ...demo, ...corpus.local, ...corpus.other].map((e) => ({
     ...strip(e),
     sheet: sheetOf.get(e.label) ?? null,
   }));
@@ -745,6 +815,7 @@ async function main() {
         zooms: zoomSheets,
         counts: {
           fixtures: fixtures.length,
+          demo: demo.length,
           corpusLocal: corpus.local.length,
           corpusNotLocal: corpus.other.length,
         },
@@ -756,7 +827,7 @@ async function main() {
   );
 
   const mismatches = fixtures.filter((f) => !f.matchesExpected);
-  const borderline = [...fixtures, ...corpus.local]
+  const borderline = [...fixtures, ...demo, ...corpus.local]
     .filter((e) => e.reason === 'uncertain' || (e.decision === 'convert' && e.confidence < 0.75))
     .sort((a, b) => (a.label < b.label ? -1 : 1));
   const observationsFile = join(OUT, 'observations.md');
@@ -779,14 +850,14 @@ async function main() {
     ({ entry, old }) => (old.decision === 'convert') === (entry.decision === 'convert'),
   );
   // Converted in both rounds, with a variant that is not byte-identical.
-  const variantChanged = [...fixtures, ...corpus.local].filter(
+  const variantChanged = [...fixtures, ...demo, ...corpus.local].filter(
     (e) =>
       e.decision === 'convert' &&
       e.previousVerdict?.decision === 'convert' &&
       e.variantChange &&
       !e.variantChange.same,
   );
-  const variantSame = [...fixtures, ...corpus.local].filter(
+  const variantSame = [...fixtures, ...demo, ...corpus.local].filter(
     (e) =>
       e.decision === 'convert' &&
       e.previousVerdict?.decision === 'convert' &&
@@ -798,9 +869,9 @@ async function main() {
       : share < 0.0001
         ? '<0.01%'
         : `${(share * 100).toFixed(2)}%`;
-  const svgEngines = [...fixtures, ...corpus.local].filter((e) => e.metrics?.svg);
-  const guarded = [...fixtures, ...corpus.local].filter((e) => e.metrics?.contrast);
-  const guardHits = [...fixtures, ...corpus.local].filter((e) =>
+  const svgEngines = [...fixtures, ...demo, ...corpus.local].filter((e) => e.metrics?.svg);
+  const guarded = [...fixtures, ...demo, ...corpus.local].filter((e) => e.metrics?.contrast);
+  const guardHits = [...fixtures, ...demo, ...corpus.local].filter((e) =>
     (e.detail ?? '').includes('would lose contrast'),
   );
   const summary = [
@@ -816,7 +887,7 @@ async function main() {
       ? `${PREV} 엔진은 \`${PREVIOUS_ENGINE.replace(ROOT + '/', '')}\`의 빌드(${PREVIOUS} 마지막 커밋의 소스)다.`
       : `${PREV} 엔진 빌드가 없어 4열과 "변환 결과가 달라진 이미지" 절을 만들지 못했다.`,
     '',
-    `확대 시트(\`zoom-NN.png\`, ${zoomSheets.reduce((n, sheet) => n + sheet.rows.length, 0)}건)는 400% 확대로 원본(흰 배경), ${PREV} 엔진 결과, 이번 엔진 결과(다크 배경)를 나란히 둔다. 창 위치는 손으로 고르지 않는다: 두 결과가 다르면 가장 많이 다른 곳("by difference"), 같으면 유지 영역의 윤곽·옅은 질감·그림자 픽셀이 가장 많은 곳("by outline")을 스크립트가 고른다. SVG는 분석에 쓰는 렌더링 위에서 확대한다.`,
+    `확대 시트(\`zoom-NN.png\`, ${zoomSheets.reduce((n, sheet) => n + sheet.rows.length, 0)}건)는 400% 확대로 원본(흰 배경), ${PREV} 엔진 결과, 이번 엔진 결과(다크 배경)를 나란히 둔다. 창 위치는 손으로 고르지 않는다: 두 결과가 다르면 가장 많이 다른 곳("by difference"), 같으면 유지 영역의 윤곽·옅은 질감·그림자 픽셀이 가장 많은 곳("by outline")을 스크립트가 고른다. 예외는 라운드 지시가 이미지의 특정 부분을 지정한 경우("by checklist: …")로, 그 부분의 좌표를 스크립트(\`ZOOM_CASES\`)에 적어 두었다. SVG는 분석에 쓰는 렌더링 위에서 확대한다.`,
     '',
     ...zoomSheets.flatMap((sheet) =>
       sheet.rows.map(
@@ -833,6 +904,12 @@ async function main() {
       ? '기대 판정(`fixtures/expected.json`)과 전부 일치.'
       : `기대 판정과 다른 것: ${mismatches.map((m) => m.label).join(', ')}`,
     '',
+    `## demo (README 이미지 ${demo.length}장, 전부 \`demo-NN.png\`에 있음)`,
+    '',
+    '`docs/images/`의 원본 이미지를 파일 하나씩 판별기에 넣은 결과다. README에서는 이 중 `hero.png`, `vs-invert.png`, `skips.png`, `hero-animated.gif`가 `darkreadme-ignore` 주석으로 제외되어 있다(설명용 그림이라 바꾸지 않는다). 여기 표는 주석이 없을 때의 판정이다.',
+    '',
+    countTable(demo),
+    '',
     `## corpus (로컬 이미지 ${corpus.local.length}장 중 ${shown.length}장이 시트에 있음)`,
     '',
     countTable(corpus.local),
@@ -844,7 +921,7 @@ async function main() {
     ...(changes === null
       ? [`\`notes/review/${PREVIOUS}/results.json\`이 없어 비교하지 못함.`]
       : [
-          `${PREVIOUS}에 없던 이미지(새 fixture, 새 corpus): ${changes.added}장. 아래는 양쪽에 다 있는 이미지 중 decision 또는 reason이 달라진 ${changes.changed.length}장.`,
+          `${PREVIOUS}의 결과 파일에 없던 이미지(새 fixture, 데모 이미지, 새 corpus): ${changes.added}장${previousEngine ? `. 이 이미지들은 ${PREV} 엔진 빌드로 직접 판정해 비교했다` : ''}. decision 또는 reason이 달라진 이미지: ${changes.changed.length}장.`,
           '',
           `### convert → skip (새로 skip된 이미지, ${toSkip.length}장)`,
           '',
@@ -921,7 +998,7 @@ async function main() {
   ].join('\n');
   await writeFile(join(OUT, 'summary.md'), summary);
   console.log(
-    `\nresults.json, summary.md and ${fixtureSheets.length + corpusSheets.length} + ${zoomSheets.length} sheets written to ${OUT}`,
+    `\nresults.json, summary.md and ${fixtureSheets.length + demoSheets.length + corpusSheets.length} + ${zoomSheets.length} sheets written to ${OUT}`,
   );
 }
 
