@@ -1,19 +1,30 @@
 // Builds the review evidence for a round: contact sheets, results.json and
 // summary.md under notes/review/<round>/ (git-ignored).
 //
-// Usage: npm run review [-- <round> [<previous round>]]   (default: round-2a round-1)
+// Usage: npm run review [-- <round> [<previous round>]]   (default: round-3a round-2a)
 //
 // Each sheet row is one image. Columns, left to right:
 //   1. original on a white page (#ffffff)
 //   2. original on the dark page (#0d1117): what GitHub dark-mode users see today
 //   3. the dark variant on the dark page, or "SKIP" when the classifier skips
 //   4. skipped images: the conversion forced anyway ("FORCED"), to judge the
-//      skip; converted images: the result of the v1 engine ("v1"), to judge
-//      the selective engine against it
+//      skip; converted images: what the engine of the previous round made of
+//      the image, or "same as <previous>" when the variant is byte-identical
+//
+// The engine of the previous round is a build of that round's source tree,
+// expected at .tmp/engine-<previous>/dist (or $DARKREADME_PREVIOUS_ENGINE):
+//
+//   mkdir -p .tmp/engine-2a
+//   git archive <last commit of the round> src tsconfig.json tsconfig.build.json | tar -x -C .tmp/engine-2a
+//   npx tsc -p .tmp/engine-2a/tsconfig.build.json
+//
+// Without it column 4 says so and the summary cannot list changed variants.
 //
 // Zoom sheets (zoom-NN.png) show boundary-critical cases at 400%: the
-// original next to the v2 result. The window of each case is not picked by
-// hand: it is the one with the most kept-region outline and shadow pixels.
+// original, the previous engine's result and this engine's result. The window
+// of each case is not picked by hand: it is the one where the two results
+// differ most, or, when they do not differ, the one with the most kept-region
+// outline, shadow and pale-texture pixels. SVGs are zoomed on a rendering.
 //
 // Nothing here is curated: fixtures are all shown, corpus images are all
 // shown while they fit (otherwise sampled evenly across verdicts in a fixed
@@ -22,7 +33,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import {
   analyzeRegions,
@@ -31,13 +42,22 @@ import {
   createBaseMapping,
   createDarkTransform,
   decodeRgba,
+  rasterizeSvg,
   run,
 } from '../dist/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ROUND = process.argv[2] ?? 'round-2a';
-const PREVIOUS = process.argv[3] ?? 'round-1';
+const ROUND = process.argv[2] ?? 'round-3a';
+const PREVIOUS = process.argv[3] ?? 'round-2a';
 const OUT = join(ROOT, 'notes', 'review', ROUND);
+/** Short name of the previous round, as it appears on the sheets: "2A". */
+const PREV = PREVIOUS.replace(/^round-/, '').toUpperCase();
+const PREVIOUS_ENGINE =
+  process.env.DARKREADME_PREVIOUS_ENGINE ??
+  join(ROOT, '.tmp', `engine-${PREVIOUS.replace(/^round-/, '')}`, 'dist');
+const previousEngine = existsSync(join(PREVIOUS_ENGINE, 'index.js'))
+  ? await import(pathToFileURL(join(PREVIOUS_ENGINE, 'index.js')).href)
+  : null;
 
 const WHITE = '#ffffff';
 const DARK = '#0d1117';
@@ -62,28 +82,35 @@ const ZOOM_WIDTH = 232;
 const ZOOM_HEIGHT = 132;
 const ZOOMS_PER_SHEET = 3;
 const ZOOM_CASES = [
-  'corpus/tikv__tikv/images/tikv-logo.png',
-  'corpus/donnemartin__system-design-primer/images/jj3A5N8.png',
-  'corpus/donnemartin__system-design-primer/images/OfVllex.png',
-  'corpus/donnemartin__system-design-primer/images/4edXG0T.png',
-  'corpus/donnemartin__system-design-primer/images/MzExP06.png',
-  'corpus/donnemartin__system-design-primer/images/IOyLj4i.jpg',
-  'corpus/donnemartin__system-design-primer/images/JdAsdvG.jpg',
-  'corpus/openai__CLIP/CLIP.png',
-  'corpus/karpathy__minGPT/mingpt.jpg',
+  // The targets of round 3A.
+  'corpus/google-research__vision_transformer/mixer_figure.png',
+  'corpus/NVlabs__stylegan3/docs/avg_spectra_screen0_half.png',
+  'corpus/sharkdp__hyperfine/doc/execution-order.png',
+  'corpus/facebookresearch__detectron2/.github/Detectron2-Logo-Horz.svg',
+  'corpus/sindresorhus__awesome/media/logo.svg',
+  // SVG logos and charts: where a kept mark meets recolored content.
+  'corpus/gradio-app__gradio/readme_files/pnpm.svg',
+  'corpus/microsoft__mimalloc/doc/unreal-logo.svg',
+  'corpus/godotengine__godot/misc/logo/logo_outlined.svg',
+  'corpus/ibireme__yyjson/doc/images/perf_reader_ec2.svg',
+  'corpus/simdjson__simdjson/images/official_logo/logo_noir/SVG/logo_simdjson_noir.svg',
+  'fixtures/svg-attributes.svg',
+  // Rasters whose variant changed, or that are newly skipped.
+  'corpus/AUTOMATIC1111__stable-diffusion-webui/screenshot.png',
+  'corpus/CompVis__latent-diffusion/assets/modelfigure.png',
+  'corpus/CompVis__stable-diffusion/assets/v1-variants-scores.jpg',
+  'corpus/donnemartin__system-design-primer/images/cdCv5g7.png',
+  'corpus/donnemartin__system-design-primer/images/wXGqG5f.png',
+  'corpus/simdutf__simdutf/doc/utf8utf16.png',
   'corpus/traefik__traefik/docs/content/assets/img/traefik-architecture.png',
   'corpus/dapr__dapr/img/overview.png',
-  'corpus/donnemartin__system-design-primer/images/yB5SYwm.png',
-  'corpus/donnemartin__system-design-primer/images/krAHLGg.png',
-  'corpus/donnemartin__system-design-primer/images/C9ioGtn.png',
-  'corpus/donnemartin__system-design-primer/images/54GYsSx.png',
-  'corpus/lllyasviel__ControlNet/github_page/p21.png',
-  'corpus/google-research__vision_transformer/vit_figure.png',
-  'corpus/facebookresearch__detr/.github/DETR.png',
-  'fixtures/diagram-highlight.png',
-  'fixtures/screenshot-shadow.png',
-  'fixtures/diagram-clipart.png',
-  'fixtures/diagram-boxes-transparent.png',
+  // Kept pictures that must not have changed.
+  'corpus/openai__CLIP/CLIP.png',
+  'corpus/karpathy__minGPT/mingpt.jpg',
+  'corpus/donnemartin__system-design-primer/images/JdAsdvG.jpg',
+  // The new fixtures.
+  'fixtures/figure-pale-patches.png',
+  'fixtures/chart-sequential-scale.png',
 ];
 
 const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -156,36 +183,87 @@ async function cell(image, background, note = null, noteColor = '#8b949e') {
     .toBuffer();
 }
 
+const isSvg = (entry) => /\.svg$/i.test(entry.label);
+
+async function tryConvert(convert, bytes, t) {
+  try {
+    return (await convert(bytes, t)).data;
+  } catch (error) {
+    return String(error.message ?? error);
+  }
+}
+
+/** Share of the pixels that differ between two variants of the same image. */
+async function changedShare(entry, a, b) {
+  try {
+    const density = isSvg(entry) ? (await rasterizeSvg(entry.bytes)).density : undefined;
+    const [x, y] = await Promise.all([decodeRgba(a, { density }), decodeRgba(b, { density })]);
+    if (x.width !== y.width || x.height !== y.height) return 1;
+    let changed = 0;
+    for (let p = 0; p < x.data.length; p += 4) {
+      if (
+        x.data[p] !== y.data[p] ||
+        x.data[p + 1] !== y.data[p + 1] ||
+        x.data[p + 2] !== y.data[p + 2] ||
+        x.data[p + 3] !== y.data[p + 3]
+      )
+        changed++;
+    }
+    return changed / (x.width * x.height);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Convert every image with this engine and with the previous round's (forced:
+ * whatever the verdict), and note how the two variants compare.
+ */
+async function attachVariants(entries, previousVerdicts) {
+  for (const entry of entries) {
+    entry.variant = await tryConvert(convertImage, entry.bytes, transform);
+    entry.previousVerdict = previousVerdicts?.get(entry.label) ?? null;
+    entry.previousVariant = previousEngine
+      ? await tryConvert(
+          previousEngine.convertImage,
+          entry.bytes,
+          previousEngine.createDarkTransform(),
+        )
+      : null;
+    if (typeof entry.variant === 'string' || typeof entry.previousVariant !== 'object') continue;
+    if (entry.previousVariant === null) continue;
+    if (entry.variant.equals(entry.previousVariant)) entry.variantChange = { same: true };
+    else {
+      entry.variantChange = {
+        same: false,
+        changedShare: await changedShare(entry, entry.previousVariant, entry.variant),
+      };
+    }
+  }
+}
+
 async function rowCells(entry) {
   const bytes = entry.bytes;
   const cells = [await cell(bytes, WHITE), await cell(bytes, DARK)];
-  const tryConvert = async (t, options = {}) => {
-    try {
-      return (await convertImage(bytes, t, options)).data;
-    } catch (error) {
-      return String(error.message ?? error);
-    }
-  };
+  const { variant, previousVariant, previousVerdict } = entry;
   if (entry.decision === 'convert') {
-    const variant = await tryConvert(transform);
     cells.push(
       typeof variant === 'string'
         ? await cell(null, DARK, `FAILED: ${variant.slice(0, 40)}`, '#ff7b72')
         : await cell(variant, DARK),
     );
-    const v1 = await tryConvert(transform, { engine: 'uniform' });
-    cells.push(
-      typeof v1 === 'string'
-        ? await cell(null, DARK, 'n/a')
-        : await cell(v1, DARK, /\.svg$/i.test(entry.label) ? 'v1 (SVG: same engine)' : 'v1'),
-    );
+    if (previousVariant === null) cells.push(await cell(null, DARK, `no ${PREV} engine build`));
+    else if (typeof previousVariant === 'string') cells.push(await cell(null, DARK, 'n/a'));
+    else if (previousVerdict && previousVerdict.decision !== 'convert')
+      cells.push(await cell(previousVariant, DARK, `${PREV}: SKIP (forced ${PREV})`, '#d29922'));
+    else if (entry.variantChange?.same) cells.push(await cell(null, DARK, `same as ${PREV}`));
+    else cells.push(await cell(previousVariant, DARK, previousVerdict ? PREV : `${PREV} engine`));
   } else {
     cells.push(await cell(null, DARK, 'SKIP'));
-    const forced = await tryConvert(transform);
     cells.push(
-      typeof forced === 'string'
+      typeof variant === 'string'
         ? await cell(null, DARK, 'cannot force')
-        : await cell(forced, DARK, 'FORCED', '#d29922'),
+        : await cell(variant, DARK, 'FORCED', '#d29922'),
     );
   }
   return cells;
@@ -224,7 +302,7 @@ async function writeSheets(prefix, title, entries) {
             weight: 700,
           },
           {
-            text: 'columns: 1 original on white | 2 original on dark | 3 v2 dark variant, or SKIP | 4 skipped: v2 forced (FORCED); converted: v1 engine (v1)',
+            text: `columns: 1 original on white | 2 original on dark | 3 dark variant, or SKIP | 4 skipped: forced (FORCED); converted: ${PREV} result, or "same as ${PREV}"`,
             y: 46,
             size: 15,
             fill: '#59636e',
@@ -279,11 +357,12 @@ async function writeSheets(prefix, title, entries) {
 }
 
 /**
- * The window of the image with the most to judge: outline pixels of kept
- * regions count most, then shadow pixels; an image with neither gets the
- * window with the most ink edges.
+ * The window of the image with the most to judge. Where the previous engine
+ * and this one differ, that is where they differ; otherwise outline pixels of
+ * kept regions count most, then pale texture and shadow pixels; an image with
+ * none of these gets the window with the most ink edges.
  */
-function zoomWindow(image, plan) {
+function zoomWindow(image, plan, pale, differs) {
   const { width, height, data } = image;
   const w = Math.min(ZOOM_WIDTH, width);
   const h = Math.min(ZOOM_HEIGHT, height);
@@ -295,9 +374,13 @@ function zoomWindow(image, plan) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       let score = 0;
-      if (x + 1 < width && plan.keep[i] !== plan.keep[i + 1]) score += 8;
-      if (y + 1 < height && plan.keep[i] !== plan.keep[i + width]) score += 8;
-      if (overridden[i]) score += 2;
+      if (differs) score += differs[i] ? 1 : 0;
+      else {
+        if (x + 1 < width && plan.keep[i] !== plan.keep[i + 1]) score += 8;
+        if (y + 1 < height && plan.keep[i] !== plan.keep[i + width]) score += 8;
+        if (pale && pale[i]) score += 4;
+        if (overridden[i]) score += 2;
+      }
       if (x + 1 < width && Math.abs(data[i * 4 + 1] - data[i * 4 + 5]) > 48) score += 0.05;
       row += score;
       sum[(y + 1) * (width + 1) + x + 1] = sum[y * (width + 1) + x + 1] + row;
@@ -323,24 +406,54 @@ async function writeZooms(entries) {
   const panels = [];
   for (const label of ZOOM_CASES) {
     const entry = byLabel.get(label);
-    if (!entry || /\.svg$/i.test(entry.label)) {
+    if (!entry) {
       console.log(`zoom: ${label} is not available`);
       continue;
     }
+    if (typeof entry.variant === 'string') {
+      console.log(`zoom: ${label}: ${entry.variant}`);
+      continue;
+    }
     let image;
-    let variant;
+    let result;
+    let previous = null;
     try {
-      image = await decodeRgba(entry.bytes);
-      variant = (await convertImage(entry.bytes, transform)).data;
+      // An SVG is zoomed on the rendering its analysis is made on.
+      const density = isSvg(entry) ? (await rasterizeSvg(entry.bytes)).density : undefined;
+      image = await decodeRgba(entry.bytes, { density });
+      result = await decodeRgba(entry.variant, { density });
+      if (entry.previousVariant && typeof entry.previousVariant !== 'string')
+        previous = await decodeRgba(entry.previousVariant, { density });
     } catch (error) {
       console.log(`zoom: ${label}: ${String(error.message ?? error)}`);
       continue;
     }
-    const window = zoomWindow(image, analyzeRegions(image, base));
-    const crop = (bytes, background) =>
-      sharp(bytes)
-        .rotate()
-        .ensureAlpha()
+    const sameSize = (other) => other.width === image.width && other.height === image.height;
+    if (!sameSize(result) || (previous && !sameSize(previous))) {
+      console.log(`zoom: ${label}: variant size differs`);
+      continue;
+    }
+    let differs = null;
+    if (previous) {
+      const mask = new Uint8Array(image.width * image.height);
+      let count = 0;
+      for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
+        if (
+          Math.abs(result.data[p] - previous.data[p]) > 12 ||
+          Math.abs(result.data[p + 1] - previous.data[p + 1]) > 12 ||
+          Math.abs(result.data[p + 2] - previous.data[p + 2]) > 12
+        ) {
+          mask[i] = 1;
+          count++;
+        }
+      }
+      if (count >= 64) differs = mask;
+    }
+    const inspect = {};
+    const plan = analyzeRegions(image, base, { canvasIslands: isSvg(entry), inspect });
+    const window = zoomWindow(image, plan, inspect.pale ?? null, differs);
+    const crop = (pixels, background) =>
+      sharp(pixels.data, { raw: { width: pixels.width, height: pixels.height, channels: 4 } })
         .extract(window)
         .resize(window.width * ZOOM_SCALE, window.height * ZOOM_SCALE, { kernel: 'nearest' })
         .flatten({ background })
@@ -350,13 +463,16 @@ async function writeZooms(entries) {
       label,
       entry,
       window,
-      original: await crop(entry.bytes, WHITE),
-      result: await crop(variant, DARK),
+      windowBy: differs ? 'difference' : 'outline',
+      original: await crop(image, WHITE),
+      previous: previous ? await crop(previous, DARK) : null,
+      result: await crop(result, DARK),
     });
   }
+  const columns = previousEngine ? 3 : 2;
   const panelWidth = ZOOM_WIDTH * ZOOM_SCALE;
   const panelHeight = ZOOM_HEIGHT * ZOOM_SCALE;
-  const sheetWidth = 2 * MARGIN + 2 * panelWidth + GAP;
+  const sheetWidth = 2 * MARGIN + columns * panelWidth + (columns - 1) * GAP;
   const rowHeight = LABEL_HEIGHT + panelHeight + GAP;
   const sheets = [];
   for (let start = 0, index = 1; start < panels.length; start += ZOOMS_PER_SHEET, index++) {
@@ -372,7 +488,11 @@ async function writeZooms(entries) {
             weight: 700,
           },
           {
-            text: 'left: original on white | right: v2 result on dark (forced when the verdict is SKIP). Window: most kept-region outline and shadow pixels.',
+            text:
+              (previousEngine
+                ? `left: original on white | middle: ${PREV} engine on dark | right: this engine on dark`
+                : 'left: original on white | right: this engine on dark') +
+              ' (forced when the verdict is SKIP). Window: where the two results differ most, else most kept-region outline, pale texture and shadow pixels.',
             y: 46,
             size: 15,
             fill: '#59636e',
@@ -382,14 +502,20 @@ async function writeZooms(entries) {
         top: 0,
       },
     ];
-    rows.forEach((panel, r) => {
+    for (let r = 0; r < rows.length; r++) {
+      const panel = rows[r];
       const top = HEADER_HEIGHT + r * rowHeight;
       const { entry, window } = panel;
+      const change = entry.variantChange
+        ? entry.variantChange.same
+          ? `   variant: same as ${PREV}`
+          : `   variant: differs from ${PREV}`
+        : '';
       layers.push({
         input: textSvg(sheetWidth - 2 * MARGIN, LABEL_HEIGHT, [
           { text: panel.label, y: 18, size: 16, weight: 700 },
           {
-            text: `${entry.decision.toUpperCase()}  ${entry.reason}  ${entry.confidence.toFixed(2)}   window x ${window.left} y ${window.top} ${window.width}x${window.height}`,
+            text: `${entry.decision.toUpperCase()}  ${entry.reason}  ${entry.confidence.toFixed(2)}   window x ${window.left} y ${window.top} ${window.width}x${window.height} (by ${panel.windowBy})${change}`,
             y: 39,
             size: 16,
             fill: entry.decision === 'convert' ? '#1a7f37' : '#9a6700',
@@ -398,13 +524,22 @@ async function writeZooms(entries) {
         left: MARGIN,
         top,
       });
-      layers.push({ input: panel.original, left: MARGIN, top: top + LABEL_HEIGHT });
-      layers.push({
-        input: panel.result,
-        left: MARGIN + panelWidth + GAP,
-        top: top + LABEL_HEIGHT,
-      });
-    });
+      const cells = [panel.original];
+      if (previousEngine) {
+        cells.push(
+          panel.previous ??
+            (await sharp({
+              create: { width: panelWidth, height: panelHeight, channels: 3, background: DARK },
+            })
+              .png()
+              .toBuffer()),
+        );
+      }
+      cells.push(panel.result);
+      cells.forEach((input, c) =>
+        layers.push({ input, left: MARGIN + c * (panelWidth + GAP), top: top + LABEL_HEIGHT }),
+      );
+    }
     const raw = await sharp({
       create: { width: sheetWidth, height, channels: 3, background: '#f6f8fa' },
     })
@@ -417,7 +552,11 @@ async function writeZooms(entries) {
     await writeFile(join(OUT, name), png);
     sheets.push({
       name,
-      rows: rows.map((panel) => ({ label: panel.label, window: panel.window })),
+      rows: rows.map((panel) => ({
+        label: panel.label,
+        window: panel.window,
+        windowBy: panel.windowBy,
+      })),
       bytes: png.length,
     });
     console.log(`${name}  ${rows.length} cases  ${(png.length / 1024).toFixed(0)} kB`);
@@ -425,13 +564,18 @@ async function writeZooms(entries) {
   return sheets;
 }
 
-/** Images whose verdict differs from the one the previous round recorded. */
-function verdictChanges(entries) {
+/** The verdicts the previous round recorded, by label; null when it left none. */
+function previousVerdicts() {
   const file = join(ROOT, 'notes', 'review', PREVIOUS, 'results.json');
   if (!existsSync(file)) return null;
-  const before = new Map(
+  return new Map(
     JSON.parse(readFileSync(file, 'utf8')).images.map((image) => [image.label, image]),
   );
+}
+
+/** Images whose verdict differs from the one the previous round recorded. */
+function verdictChanges(entries, before) {
+  if (!before) return null;
   const changed = [];
   let added = 0;
   for (const entry of entries) {
@@ -447,8 +591,17 @@ function verdictChanges(entries) {
 }
 
 function strip(entry) {
-  const { bytes: _bytes, ...rest } = entry;
+  const {
+    bytes: _bytes,
+    variant: _variant,
+    previousVariant: _previousVariant,
+    previousVerdict: _previousVerdict,
+    ...rest
+  } = entry;
   void _bytes;
+  void _variant;
+  void _previousVariant;
+  void _previousVerdict;
   return rest;
 }
 
@@ -561,6 +714,9 @@ async function main() {
   const fixtures = await fixtureEntries();
   const corpus = await corpusEntries();
   const shown = sample(corpus.local, MAX_CORPUS_SHEETS * ROWS_PER_SHEET);
+  const before = previousVerdicts();
+  if (!previousEngine) console.log(`no ${PREV} engine build at ${PREVIOUS_ENGINE}`);
+  await attachVariants([...fixtures, ...corpus.local], before);
 
   const fixtureSheets = await writeSheets('fixtures', 'fixtures (synthetic, all shown)', fixtures);
   const corpusSheets = await writeSheets(
@@ -570,7 +726,7 @@ async function main() {
   );
 
   const zoomSheets = await writeZooms([...fixtures, ...corpus.local]);
-  const changes = verdictChanges([...fixtures, ...corpus.local]);
+  const changes = verdictChanges([...fixtures, ...corpus.local], before);
 
   const sheetOf = new Map();
   for (const sheet of [...fixtureSheets, ...corpusSheets])
@@ -585,6 +741,7 @@ async function main() {
       {
         round: ROUND,
         settings: { bg: DARK, fg: '#f0f6fc', engine: 'selective' },
+        previous: { round: PREVIOUS, engineBuild: previousEngine ? PREVIOUS_ENGINE : null },
         zooms: zoomSheets,
         counts: {
           fixtures: fixtures.length,
@@ -606,6 +763,46 @@ async function main() {
   const observations = existsSync(observationsFile)
     ? readFileSync(observationsFile, 'utf8').trim()
     : '_아직 작성되지 않음 (observations.md)._';
+  const row = ({ entry, old }) =>
+    `| \`${entry.label}\` | ${old.decision} ${old.reason} ${Number(old.confidence).toFixed(2)} | ${entry.decision} ${entry.reason} ${entry.confidence.toFixed(2)}${entry.detail ? ` (${entry.detail})` : ''} | ${sheetOf.get(entry.label) ?? '-'} |`;
+  const table = (rows) =>
+    rows.length === 0
+      ? '없음.'
+      : ['| 이미지 | 이전 | 지금 | 시트 |', '|---|---|---|---|', ...rows.map(row)].join('\n');
+  const toSkip = changes?.changed.filter(
+    ({ entry, old }) => old.decision === 'convert' && entry.decision !== 'convert',
+  );
+  const toConvert = changes?.changed.filter(
+    ({ entry, old }) => old.decision !== 'convert' && entry.decision === 'convert',
+  );
+  const otherChanges = changes?.changed.filter(
+    ({ entry, old }) => (old.decision === 'convert') === (entry.decision === 'convert'),
+  );
+  // Converted in both rounds, with a variant that is not byte-identical.
+  const variantChanged = [...fixtures, ...corpus.local].filter(
+    (e) =>
+      e.decision === 'convert' &&
+      e.previousVerdict?.decision === 'convert' &&
+      e.variantChange &&
+      !e.variantChange.same,
+  );
+  const variantSame = [...fixtures, ...corpus.local].filter(
+    (e) =>
+      e.decision === 'convert' &&
+      e.previousVerdict?.decision === 'convert' &&
+      e.variantChange?.same,
+  );
+  const percent = (share) =>
+    share === null || share === undefined
+      ? '?'
+      : share < 0.0001
+        ? '<0.01%'
+        : `${(share * 100).toFixed(2)}%`;
+  const svgEngines = [...fixtures, ...corpus.local].filter((e) => e.metrics?.svg);
+  const guarded = [...fixtures, ...corpus.local].filter((e) => e.metrics?.contrast);
+  const guardHits = [...fixtures, ...corpus.local].filter((e) =>
+    (e.detail ?? '').includes('would lose contrast'),
+  );
   const summary = [
     `# ${ROUND} 리뷰 요약`,
     '',
@@ -613,13 +810,18 @@ async function main() {
     '',
     '## 시트 읽는 법',
     '',
-    '열은 왼쪽부터 (1) 원본/흰 배경 (2) 원본/다크 배경 (3) v2 변환 결과, skip이면 "SKIP" (4) skip된 이미지는 v2 강제 변환 결과("FORCED"), 변환된 이미지는 v1 엔진 결과("v1"). SVG는 v1 엔진 그대로다.',
+    `열은 왼쪽부터 (1) 원본/흰 배경 (2) 원본/다크 배경 (3) 변환 결과, skip이면 "SKIP" (4) skip된 이미지는 강제 변환 결과("FORCED"), 변환된 이미지는 ${PREV} 엔진의 결과. 변환 결과가 ${PREV}와 바이트까지 같으면 그림 대신 "same as ${PREV}"라고 적는다. ${PREV}에서는 skip이었던 이미지는 "${PREV}: SKIP (forced ${PREV})"로 표시하고 ${PREV} 엔진의 강제 변환을 보여 준다.`,
     '',
-    `확대 시트(\`zoom-NN.png\`, ${zoomSheets.reduce((n, sheet) => n + sheet.rows.length, 0)}건)는 400% 확대로 원본(흰 배경)과 v2 결과(다크 배경)를 나란히 둔다. 창 위치는 손으로 고르지 않고, 유지 영역의 윤곽과 그림자 픽셀이 가장 많은 곳을 스크립트가 고른다.`,
+    previousEngine
+      ? `${PREV} 엔진은 \`${PREVIOUS_ENGINE.replace(ROOT + '/', '')}\`의 빌드(${PREVIOUS} 마지막 커밋의 소스)다.`
+      : `${PREV} 엔진 빌드가 없어 4열과 "변환 결과가 달라진 이미지" 절을 만들지 못했다.`,
+    '',
+    `확대 시트(\`zoom-NN.png\`, ${zoomSheets.reduce((n, sheet) => n + sheet.rows.length, 0)}건)는 400% 확대로 원본(흰 배경), ${PREV} 엔진 결과, 이번 엔진 결과(다크 배경)를 나란히 둔다. 창 위치는 손으로 고르지 않는다: 두 결과가 다르면 가장 많이 다른 곳("by difference"), 같으면 유지 영역의 윤곽·옅은 질감·그림자 픽셀이 가장 많은 곳("by outline")을 스크립트가 고른다. SVG는 분석에 쓰는 렌더링 위에서 확대한다.`,
     '',
     ...zoomSheets.flatMap((sheet) =>
       sheet.rows.map(
-        (row) => `- ${sheet.name}: \`${row.label}\` (x ${row.window.left}, y ${row.window.top})`,
+        (r) =>
+          `- ${sheet.name}: \`${r.label}\` (x ${r.window.left}, y ${r.window.top}, by ${r.windowBy})`,
       ),
     ),
     '',
@@ -639,18 +841,67 @@ async function main() {
     '',
     `## ${PREVIOUS}과 판정이 달라진 이미지`,
     '',
-    changes === null
-      ? `\`notes/review/${PREVIOUS}/results.json\`이 없어 비교하지 못함.`
+    ...(changes === null
+      ? [`\`notes/review/${PREVIOUS}/results.json\`이 없어 비교하지 못함.`]
       : [
           `${PREVIOUS}에 없던 이미지(새 fixture, 새 corpus): ${changes.added}장. 아래는 양쪽에 다 있는 이미지 중 decision 또는 reason이 달라진 ${changes.changed.length}장.`,
           '',
-          '| 이미지 | 이전 | 지금 | 시트 |',
-          '|---|---|---|---|',
-          ...changes.changed.map(
-            ({ entry, old }) =>
-              `| \`${entry.label}\` | ${old.decision} ${old.reason} ${Number(old.confidence).toFixed(2)} | ${entry.decision} ${entry.reason} ${entry.confidence.toFixed(2)} | ${sheetOf.get(entry.label) ?? '-'} |`,
-          ),
+          `### convert → skip (새로 skip된 이미지, ${toSkip.length}장)`,
+          '',
+          table(toSkip),
+          '',
+          `### skip → convert (${toConvert.length}장)`,
+          '',
+          table(toConvert),
+          '',
+          `### 그 밖: decision은 같고 reason만 달라짐 (${otherChanges.length}장)`,
+          '',
+          table(otherChanges),
+        ]),
+    '',
+    `## 변환 결과(픽셀)가 ${PREV}와 달라진 이미지`,
+    '',
+    ...(previousEngine
+      ? [
+          `두 라운드 모두 convert인 이미지 ${variantChanged.length + variantSame.length}장 중 ${variantSame.length}장은 변환 결과가 바이트까지 같고, 아래 ${variantChanged.length}장은 다르다. "달라진 픽셀"은 두 결과를 디코드해 비교한 비율이다(SVG는 분석용 렌더링 기준).`,
+          '',
+          variantChanged.length === 0
+            ? '없음.'
+            : [
+                '| 이미지 | 달라진 픽셀 | 시트 |',
+                '|---|---|---|',
+                ...variantChanged.map(
+                  (e) =>
+                    `| \`${e.label}\` | ${percent(e.variantChange.changedShare)} | ${sheetOf.get(e.label) ?? '-'} |`,
+                ),
+              ].join('\n'),
+        ]
+      : [`${PREV} 엔진 빌드가 없어 비교하지 못함.`]),
+    '',
+    '## SVG: 어느 엔진으로 가는가',
+    '',
+    svgEngines.length === 0
+      ? '해당 없음.'
+      : [
+          '| 이미지 | 판정 | 엔진 | 슬롯 | 위치 확인 | 유지 슬롯 | 비고 |',
+          '|---|---|---|---|---|---|---|',
+          ...svgEngines.map((e) => {
+            const v = e.metrics.svg;
+            return `| \`${e.label}\` | ${e.decision} ${e.reason} | ${v.engine} | ${v.slots} | ${v.locatedShare ?? '-'} | ${v.keptSlots ?? '-'} | ${v.fallback ?? (v.canvasIslands === false ? 'canvas islands 불가: 일반 래스터 규칙' : '')} |`;
+          }),
         ].join('\n'),
+    '',
+    '## 대비 검사',
+    '',
+    `변환 후보 ${guarded.length}장에 대해 실행. "would lose contrast"로 skip된 이미지: ${guardHits.length}장${guardHits.length ? ` (${guardHits.map((e) => `\`${e.label}\``).join(', ')})` : ''}. 잃은 가장자리 비율이 가장 큰 5장:`,
+    '',
+    ...[...guarded]
+      .sort((a, b) => b.metrics.contrast.lostShare - a.metrics.contrast.lostShare)
+      .slice(0, 5)
+      .map(
+        (e) =>
+          `- \`${e.label}\` — ${(e.metrics.contrast.lostShare * 100).toFixed(2)}% (강한 가장자리 ${e.metrics.contrast.strongEdges}개)`,
+      ),
     '',
     '## 판별이 애매했던 사례 (자동 추출: uncertain 이거나 convert인데 confidence < 0.75)',
     '',
