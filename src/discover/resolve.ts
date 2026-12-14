@@ -10,8 +10,10 @@ export type ThemeFragment = 'dark' | 'light' | null;
 
 export type ResolvedSource =
   | { type: 'local'; path: string; themeFragment: ThemeFragment }
+  /** `path`: where the file would be, inside the repository. */
+  | { type: 'missing'; path: string; themeFragment: ThemeFragment }
   | {
-      type: 'remote' | 'data' | 'empty' | 'missing' | 'outside-root';
+      type: 'remote' | 'data' | 'empty' | 'outside-root';
       themeFragment: ThemeFragment;
     };
 
@@ -92,16 +94,18 @@ export function resolveSource(src: string, markdownFile: string, root: string): 
   const fromRoot = url.startsWith('/');
   const base = fromRoot ? root : dirname(markdownFile);
   const attempts = [url.split('/').map(safeDecode).join('/'), url];
-  let sawInside = false;
+  let inside: string | null = null;
   for (const attempt of attempts) {
     const target = resolve(base, fromRoot ? attempt.replace(/^\/+/, '') : attempt);
     const rel = relative(root, target);
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue;
-    sawInside = true;
+    inside ??= target;
     const found = locate(target);
     if (found) return { type: 'local', path: found, themeFragment };
   }
-  return { type: sawInside ? 'missing' : 'outside-root', themeFragment };
+  return inside !== null
+    ? { type: 'missing', path: inside, themeFragment }
+    : { type: 'outside-root', themeFragment };
 }
 
 const SUFFIXES = ['-', '_', '.'] as const;
@@ -111,8 +115,13 @@ const SUFFIXES = ['-', '_', '.'] as const;
  * `name-dark.ext`, `name_dark.ext`, `name.dark.ext`, or the `-dark` partner of
  * a `-light` file. Names are matched exactly against the directory listing,
  * so the result does not depend on the case sensitivity of the file system.
+ * Files for which `generated` returns true were made by darkreadme and are
+ * not author-made.
  */
-export function findDarkSibling(imagePath: string): string | null {
+export function findDarkSibling(
+  imagePath: string,
+  generated: (path: string) => boolean = () => false,
+): string | null {
   const dir = dirname(imagePath);
   const ext = extname(imagePath);
   const stem = basename(imagePath, ext);
@@ -137,7 +146,8 @@ export function findDarkSibling(imagePath: string): string | null {
     if (
       candidate !== basename(imagePath) &&
       entries.has(candidate) &&
-      isFile(join(dir, candidate))
+      isFile(join(dir, candidate)) &&
+      !generated(join(dir, candidate))
     ) {
       return join(dir, candidate);
     }

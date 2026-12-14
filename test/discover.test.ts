@@ -259,6 +259,14 @@ describe('resolveSource / findDarkSibling', () => {
     expect(local('#gh-dark-mode-only')).toBe('empty');
   });
 
+  it('says where a missing file would be', () => {
+    const missing = resolveSource('docs/img/nope%20x.png?raw=true', readme(), root);
+    expect(missing).toMatchObject({
+      type: 'missing',
+      path: join(root, 'docs', 'img', 'nope x.png'),
+    });
+  });
+
   it('recognizes GitHub theme fragments', () => {
     expect(resolveSource('logo.png#gh-dark-mode-only', readme(), root).themeFragment).toBe('dark');
     expect(resolveSource('logo.png#gh-light-mode-only', readme(), root).themeFragment).toBe(
