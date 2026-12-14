@@ -3,7 +3,7 @@
  * disk (SPEC 4.1), and find author-made dark variants next to it.
  */
 
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export type ThemeFragment = 'dark' | 'light' | null;
@@ -101,11 +101,27 @@ export function resolveSource(src: string, markdownFile: string, root: string): 
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue;
     inside ??= target;
     const found = locate(target);
-    if (found) return { type: 'local', path: found, themeFragment };
+    if (found) {
+      // A file in a directory that is a symbolic link to a place outside the
+      // repository: its variant would be written outside. (A file that is
+      // itself such a link is read, and its variant lands next to the link.)
+      if (!directoryInside(root, found)) return { type: 'outside-root', themeFragment };
+      return { type: 'local', path: found, themeFragment };
+    }
   }
   return inside !== null
     ? { type: 'missing', path: inside, themeFragment }
     : { type: 'outside-root', themeFragment };
+}
+
+/** Whether the directory of `path`, with symbolic links followed, lies in `root`. */
+function directoryInside(root: string, path: string): boolean {
+  try {
+    const rel = relative(realpathSync(root), realpathSync(dirname(path)));
+    return !rel.startsWith('..') && !isAbsolute(rel);
+  } catch {
+    return true;
+  }
 }
 
 const SUFFIXES = ['-', '_', '.'] as const;

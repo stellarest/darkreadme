@@ -29,7 +29,10 @@ export interface ImageReference {
   inPicture: boolean;
   /** ...and that <picture> has a `prefers-color-scheme` <source>. */
   inThemedPicture: boolean;
-  /** `<!-- darkreadme-ignore -->` on the same line or on the nearest non-blank line before. */
+  /**
+   * `<!-- darkreadme-ignore -->` on the same line, or on the nearest non-blank
+   * line before when that line has no image of its own.
+   */
   ignored: boolean;
   /** The `<img>` is the image of a `<picture>` in the shape darkreadme writes. */
   compactPicture: CompactPicture | null;
@@ -249,14 +252,14 @@ export function findImageReferences(markdown: string): ImageReference[] {
   // The comment applies on its own line, on the line after it and, across
   // blank lines, on the nearest line with something on it: formatters such as
   // Prettier put a blank line after a comment that stands on its own line. A
-  // comment on the line of another image is that image's and does not reach
-  // across a blank line.
+  // comment on the line of an image is that image's alone: it does not reach
+  // the next line, with or without a blank line in between.
   const imageLines = new Set(references.map((ref) => ref.line));
   const isBlank = (line: number): boolean =>
     markdown.slice(lineStarts[line - 1] as number, lineStarts[line] ?? markdown.length).trim() ===
     '';
   for (const ref of references) {
-    if (ignoreLines.has(ref.line) || ignoreLines.has(ref.line - 1)) {
+    if (ignoreLines.has(ref.line)) {
       ref.ignored = true;
       continue;
     }

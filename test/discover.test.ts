@@ -171,6 +171,27 @@ describe('findImageReferences', () => {
     ]);
   });
 
+  it('keeps a comment at the end of an image line to that line', () => {
+    const md = [
+      '![d](docs/d.png) <!-- darkreadme-ignore -->',
+      '![c](docs/sub/c.png)',
+      '<img src="e.png"> <!-- darkreadme-ignore --> <img src="f.png">',
+      '![g](g.png)',
+      'Text <!-- darkreadme-ignore -->',
+      '![h](h.png)',
+    ].join('\n');
+    expect(findImageReferences(md).map((r) => [r.src, r.ignored])).toEqual([
+      ['docs/d.png', true],
+      // The line right after is not covered by the comment of the line before.
+      ['docs/sub/c.png', false],
+      ['e.png', true],
+      ['f.png', true],
+      ['g.png', false],
+      // A comment on a line without an image still applies to the next line.
+      ['h.png', true],
+    ]);
+  });
+
   it('applies the ignore comment as Prettier leaves it, also with CRLF', () => {
     const md =
       '# Title\r\n\r\n<!-- darkreadme-ignore -->\r\n\r\n![x](x.png)\r\n\r\n![y](y.png)\r\n';

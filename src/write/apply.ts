@@ -20,7 +20,7 @@ import {
   serializeManifest,
   type Manifest,
 } from './manifest.js';
-import type { Plan } from './plan.js';
+import type { Plan, PlannedEdit } from './plan.js';
 import { rewriteMarkdown } from './rewrite.js';
 
 export interface ApplyContext {
@@ -40,7 +40,8 @@ export interface ApplyContext {
 export interface ApplyResult {
   /** Paths relative to the working directory. */
   generated: string[];
-  rewritten: { file: string; references: number }[];
+  /** `edits`: the planned edits that were carried out. */
+  rewritten: { file: string; references: number; edits: PlannedEdit[] }[];
   records: string[];
   /** Entries dropped from the generation record (variant paths). */
   pruned: string[];
@@ -121,7 +122,7 @@ export async function applyPlan(plan: Plan, context: ApplyContext): Promise<Appl
       if (problems.length > 0) throw new Error(`not rewritten: ${problems.join('; ')}`);
       if (text === file.text) continue;
       await writeFileAtomic(file.root, file.path, text);
-      result.rewritten.push({ file: file.file, references: edits.length });
+      result.rewritten.push({ file: file.file, references: edits.length, edits });
     } catch (error) {
       result.errors.push(`${file.file}: ${message(error)}`);
     }

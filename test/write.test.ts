@@ -727,6 +727,84 @@ describe('safe writes', () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
+  it('skips an image in a directory that links out of the repository, in every mode', async () => {
+    if (process.platform === 'win32') return;
+    const outside = mkdtempSync(join(tmpdir(), 'darkreadme-outside-'));
+    temp.push(outside);
+    copyFileSync(join(FIXTURES, 'chart-series.png'), join(outside, 'chart.png'));
+    const repo = makeRepo({
+      'README.md': '![Flow](docs/flow.png)\n\n![Chart](linked/chart.png)\n',
+      'docs/flow.png': '@flowchart-white.png',
+    });
+    symlinkSync(outside, join(repo, 'linked'));
+
+    // The dry run says what --write will do: nothing for the linked image.
+    const dry = await cli(repo);
+    expect(dry.code).toBe(0);
+    expect(dry.out).toMatch(
+      /skip\s+unsupported\s+\S+\s+linked\/chart\.png\s+\(outside the repository\)/,
+    );
+    expect(dry.out).not.toContain('linked/chart.dark.png');
+    expect(dry.out).toContain('--write would generate 1 dark variant and rewrite 1 Markdown file.');
+
+    const written = await cli(repo, '--write');
+    expect(written.code).toBe(0);
+    expect(written.out).not.toContain('Errors:');
+    expect(written.out).toContain('1 reference to <picture> (line 1)');
+    expect(readdirSync(outside)).toEqual(['chart.png']);
+    expect(read(repo, 'README.md')).toContain('![Chart](linked/chart.png)');
+    expect(existsSync(join(repo, 'docs/flow.dark.png'))).toBe(true);
+
+    // And --check agrees: nothing is left to do.
+    const checked = await cli(repo, '--check');
+    expect(checked.code).toBe(0);
+    expect(checked.out).toContain('Up to date.');
+  });
+
+  it('after a failed write, reports the error and only what was really written', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const repo = makeRepo({
+      'README.md': '![Flow](docs/flow.png)\n\n![Chart](locked/chart.png)\n',
+      'docs/flow.png': '@flowchart-white.png',
+      'locked/chart.png': '@chart-series.png',
+    });
+    chmodSync(join(repo, 'locked'), 0o555);
+    try {
+      const { code, out } = await cli(repo, '--write');
+      expect(code).toBe(1);
+      expect(out).toMatch(/Errors:\n {2}locked\/chart\.dark\.png: /);
+      // Line 3 was planned but not rewritten: its variant could not be written.
+      expect(out).toContain('1 reference to <picture> (line 1)');
+      expect(out).not.toMatch(/lines 1, 3/);
+      expect(out).toContain('Wrote 1 dark variant, rewrote 1 Markdown file');
+      expect(read(repo, 'README.md')).toContain('![Chart](locked/chart.png)\n');
+      expect(read(repo, 'README.md')).toContain('<picture>');
+    } finally {
+      chmodSync(join(repo, 'locked'), 0o755);
+    }
+  });
+
+  it('does not say that everything is up to date when nothing could be written', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const repo = makeRepo({
+      'README.md': '![Chart](locked/chart.png)\n',
+      'locked/chart.png': '@chart-series.png',
+    });
+    chmodSync(join(repo, 'locked'), 0o555);
+    try {
+      const { code, out } = await cli(repo, '--write');
+      expect(code).toBe(1);
+      expect(out).toContain('Errors:');
+      expect(out).not.toContain('up to date');
+      // No list of rewritten references: none was rewritten.
+      expect(out).not.toContain('to <picture>');
+      expect(out).toContain('Nothing was written.');
+      expect(read(repo, 'README.md')).toBe('![Chart](locked/chart.png)\n');
+    } finally {
+      chmodSync(join(repo, 'locked'), 0o755);
+    }
+  });
+
   it('writes through a symbolic link to a file inside the repository', async () => {
     if (process.platform === 'win32') return;
     const repo = makeRepo({ 'docs/README.md': 'old' });

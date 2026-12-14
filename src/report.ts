@@ -68,9 +68,15 @@ export function formatChanges(execution: Execution, mode: Mode): string {
       );
     if (current > 0) lines.push(`  ${plural(current, 'variant')} up to date`);
   }
-  if (plan.files.length > 0) {
+  // After a write: the references that were rewritten, not those that were
+  // planned. An edit is dropped when its variant could not be written.
+  const files =
+    mode === 'write' && result
+      ? result.rewritten.map((done) => ({ file: done.file, edits: done.edits }))
+      : plan.files;
+  if (files.length > 0) {
     lines.push('', 'Markdown:');
-    for (const file of plan.files) {
+    for (const file of files) {
       const wraps = file.edits.filter((e) => e.kind === 'wrap').length;
       const updates = file.edits.length - wraps;
       const what = [
@@ -108,7 +114,7 @@ export function formatChanges(execution: Execution, mode: Mode): string {
 
   lines.push('');
   const generate = plan.variants.filter((v) => v.generate).length;
-  const files = plan.files.length;
+  const planned = plan.files.length;
   if (mode === 'write' && result) {
     if (result.errors.length > 0) {
       lines.push('Errors:');
@@ -118,10 +124,13 @@ export function formatChanges(execution: Execution, mode: Mode): string {
       plural(result.generated.length, 'dark variant'),
       plural(result.rewritten.length, 'Markdown file'),
     ];
+    const wrote = result.generated.length + result.rewritten.length + result.records.length;
     lines.push(
-      result.generated.length + result.rewritten.length + result.records.length === 0
-        ? 'Nothing to write: everything is up to date.'
-        : `Wrote ${done[0]}, rewrote ${done[1]}${result.records.length > 0 ? `, updated ${result.records.join(', ')}` : ''}.`,
+      wrote > 0
+        ? `Wrote ${done[0]}, rewrote ${done[1]}${result.records.length > 0 ? `, updated ${result.records.join(', ')}` : ''}.`
+        : result.errors.length > 0
+          ? 'Nothing was written.'
+          : 'Nothing to write: everything is up to date.',
     );
   } else if (mode === 'check') {
     if (pending.length === 0) lines.push('Up to date.');
@@ -130,10 +139,10 @@ export function formatChanges(execution: Execution, mode: Mode): string {
       for (const item of pending) lines.push(`  ${item}`);
       lines.push(`${plural(pending.length, 'change')} pending; run darkreadme --write.`);
     }
-  } else if (generate + files === 0) lines.push('Nothing to write: everything is up to date.');
+  } else if (generate + planned === 0) lines.push('Nothing to write: everything is up to date.');
   else
     lines.push(
-      `--write would generate ${plural(generate, 'dark variant')} and rewrite ${plural(files, 'Markdown file')}.`,
+      `--write would generate ${plural(generate, 'dark variant')} and rewrite ${plural(planned, 'Markdown file')}.`,
     );
   return lines.join('\n') + '\n';
 }

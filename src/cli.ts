@@ -36,8 +36,8 @@ Dark-mode versions of your README images, in one command. Without --write or
   -h, --help              show this help
   -v, --version           show the version
 
-Skip one image: put <!-- darkreadme-ignore --> on its line or on the line before
-(blank lines in between do not count).
+Skip one image: put <!-- darkreadme-ignore --> at the end of its line, or alone
+on the line before it (blank lines in between do not count).
 
 Exit codes: 0 success; 1 --check found something out of date, no Markdown file
 was found, or a file could not be written; 2 invalid arguments or an unreadable
