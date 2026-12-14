@@ -31,6 +31,8 @@
   "diagram-dark-boxes.png": { "decision": "convert", "reason": "light-background" },
   "lines-blue.png": { "decision": "convert", "reason": "light-background" },
   "screenshot-photo-edge.png": { "decision": "skip", "reason": "mixed-content" },
+  "figure-pale-patches.png": { "decision": "skip", "reason": "mixed-content" },
+  "chart-sequential-scale.png": { "decision": "convert", "reason": "light-background" },
   "banner-gradient.png": { "decision": "skip", "reason": "uncertain" },
   "icon-12.png": { "decision": "skip", "reason": "unsupported" },
   "animated.gif": { "decision": "skip", "reason": "unsupported" },

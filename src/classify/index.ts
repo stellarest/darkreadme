@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { createBaseMapping } from '../color/base.js';
 import { createDarkTransform } from '../color/transform.js';
 import { decodeRgba } from '../raster/pixels.js';
-import { probeRaster } from '../raster/probe.js';
+import { isLossy, probeRaster } from '../raster/probe.js';
 import { analyzeRegions } from '../raster/regions.js';
 import { RASTER_OUTPUT_FORMATS } from '../raster/transform.js';
 import { SvgParseError } from '../svg/tokenize.js';
@@ -111,6 +111,6 @@ export async function classifyImage(input: Buffer): Promise<ClassifiedImage> {
   }
   // Rasters go through the selective engine: its region analysis says what
   // would be kept and whether every picture separates cleanly.
-  const plan = analyzeRegions(image, createBaseMapping());
+  const plan = analyzeRegions(image, createBaseMapping(), { lossy: isLossy(info) });
   return { ...decide(measure(image, plan)), ...base };
 }

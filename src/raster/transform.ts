@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { createBaseMapping, type BaseMapping } from '../color/base.js';
 import type { DarkTransform } from '../color/transform.js';
 import { decodeRgba, type RgbaImage } from './pixels.js';
-import { probeRaster, type RasterInfo } from './probe.js';
+import { isLossy, probeRaster, type RasterInfo } from './probe.js';
 import { analyzeRegions, type RegionPlan } from './regions.js';
 
 export const RASTER_OUTPUT_FORMATS = ['png', 'jpeg', 'webp'] as const;
@@ -214,7 +214,7 @@ export async function transformRaster(
     transformPixelsSelective(
       image,
       base,
-      analyzeRegions(image, base, { shadows: options.shadows ?? true }),
+      analyzeRegions(image, base, { shadows: options.shadows ?? true, lossy: isLossy(info) }),
     );
   }
   const data = await encode(image, info, input.length);

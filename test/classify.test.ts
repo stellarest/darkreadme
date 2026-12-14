@@ -33,6 +33,17 @@ describe('fixture verdicts', () => {
       expect(got.metrics).toBeDefined();
   });
 
+  it('skips a figure whose pale photo patches would be mapped like paper, and says so', async () => {
+    const got = await classifyImage(await fixture('figure-pale-patches.png'));
+    expect(got.detail).toMatch(/light textured areas/);
+    expect(got.metrics?.regions?.paleTextureShare).toBeGreaterThan(0.01);
+    // Ordinary diagrams have none of it.
+    for (const name of ['flowchart-white.png', 'screenshot-shadow.png', 'ui-light.png']) {
+      const plain = await classifyImage(await fixture(name));
+      expect(plain.metrics?.regions?.paleTextureShare).toBe(0);
+    }
+  });
+
   it('says why unsupported inputs are unsupported', async () => {
     const detail = async (name: string) => (await classifyImage(await fixture(name))).detail;
     expect(await detail('animated.gif')).toBe('animated');
@@ -293,6 +304,7 @@ describe('decide', () => {
       inkEntangledShare: 0,
       inkStandaloneShare: 0.05,
       shadowShare: 0,
+      paleTextureShare: 0,
       inkPieces: 200,
       canvasRimLightShare: 0,
       photoTilesOutside: 0,
@@ -314,6 +326,14 @@ describe('decide', () => {
       const got = withRegions(photoTiles, { ...pictures, uncleanPictureShare: 0.02 });
       expect(got).toMatchObject({ decision: 'skip', reason: 'mixed-content' });
       expect(got.detail).toContain('does not separate cleanly');
+    });
+
+    it('skips when light textured patches could be pictures that were missed', () => {
+      const got = withRegions({}, { paleTextureShare: 0.01 });
+      expect(got).toMatchObject({ decision: 'skip', reason: 'mixed-content' });
+      expect(got.detail).toContain('light textured areas');
+      // A trace of it (the cut-off end of a shadow) is not enough.
+      expect(withRegions({}, { paleTextureShare: 0.001 }).decision).toBe('convert');
     });
 
     it('skips when photographic content lies outside the kept regions', () => {

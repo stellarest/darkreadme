@@ -114,6 +114,23 @@ export const REGION = {
   pieceArea: 4,
   /** Width of the band around a kept region whose pixels are unmixed. */
   fringe: 2,
+  /**
+   * Pale texture: light ground that varies softly in both directions (the
+   * white backdrop of a photo) instead of being flat like paper. It has to
+   * lie this far from every dark pixel, which rules out the anti-aliasing
+   * around text and lines; lossy sources ring further out.
+   */
+  paleReach: 2,
+  paleReachNoisy: 8,
+  /** Smallest step that counts as texture in a lossy file (1 in a lossless one). */
+  paleStepLossy: 4,
+  /** ...and form a patch with a point this deep and at least this large. */
+  paleDepth: 5,
+  paleArea: 256,
+  /** Largest step out of a pale patch that still counts as melting into the paper... */
+  paleMelt: 3,
+  /** ...and the share of its outline that has to melt for it to be a glow or a shadow. */
+  paleMeltShare: 0.5,
 } as const;
 
 export interface RegionStats {
@@ -144,6 +161,12 @@ export interface RegionStats {
   /** Pixels treated as shadow. */
   shadow: number;
   /**
+   * Light pixels outside kept regions that lie in softly textured patches:
+   * not flat like paper, not a shadow, not the edge of text or a line. Such a
+   * patch may be a pale picture that the analysis did not recognize.
+   */
+  paleTexture: number;
+  /**
    * Small separate pieces of ink outside kept regions: glyphs, mostly. Many
    * of them mean text, which a logo mark or a mascot does not have.
    */
@@ -170,6 +193,16 @@ export interface RegionPlan {
 export interface RegionOptions {
   /** Find and suppress shadows (default true). */
   shadows?: boolean;
+  /**
+   * The pixels come from a lossy file (JPEG, lossy WebP): hard edges ring
+   * into the flat areas around them, which is not texture.
+   */
+  lossy?: boolean;
+  /**
+   * Development aid: when given, the analysis stores its intermediate masks
+   * here by name (one byte per pixel), for tools that draw them.
+   */
+  inspect?: Record<string, Uint8Array>;
 }
 
 /** Growable list of (pixel index, packed color) pairs. */
@@ -343,6 +376,37 @@ export function analyzeRegions(
     );
   };
 
+  // The exact paper color: the most common color of the paper bin.
+  let exactR = -1000;
+  let exactG = -1000;
+  let exactB = -1000;
+  if (hasPaper) {
+    const exact = new Uint32Array(512);
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      if (!visible[i] || !light[i]) continue;
+      const r = data[p] as number;
+      const g = data[p + 1] as number;
+      const b = data[p + 2] as number;
+      if ((((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)) !== paperBin) continue;
+      exact[((r & 7) << 6) | ((g & 7) << 3) | (b & 7)]!++;
+    }
+    let best = 0;
+    for (let k = 1; k < 512; k++) if ((exact[k] as number) > (exact[best] as number)) best = k;
+    exactR = ((paperBin >> 10) << 3) | (best >> 6);
+    exactG = (((paperBin >> 5) & 31) << 3) | ((best >> 3) & 7);
+    exactB = ((paperBin & 31) << 3) | (best & 7);
+  }
+  /** The paper color itself, give or take the dither of a renderer. */
+  const barePaper = (i: number): boolean => {
+    const p = i * 4;
+    return (
+      visible[i] === 1 &&
+      Math.abs((data[p] as number) - exactR) <= 2 &&
+      Math.abs((data[p + 1] as number) - exactG) <= 2 &&
+      Math.abs((data[p + 2] as number) - exactB) <= 2
+    );
+  };
+
   // --- 2b. Shadows ----------------------------------------------------------
   // shadowKind: 0 none, 1 soft neutral gradient on opaque ground, 2 soft
   // translucent dark on the canvas.
@@ -360,31 +424,7 @@ export function analyzeRegions(
     // of lines and text stay with the base mapping; a gradient fill inside a
     // border does not touch the paper and stays as well.
     if (hasPaper) {
-      // The exact paper color: the most common color of the paper bin.
-      const exact = new Uint32Array(512);
-      for (let i = 0, p = 0; i < n; i++, p += 4) {
-        if (!visible[i] || !light[i]) continue;
-        const r = data[p] as number;
-        const g = data[p + 1] as number;
-        const b = data[p + 2] as number;
-        if ((((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)) !== paperBin) continue;
-        exact[((r & 7) << 6) | ((g & 7) << 3) | (b & 7)]!++;
-      }
-      let best = 0;
-      for (let k = 1; k < 512; k++) if ((exact[k] as number) > (exact[best] as number)) best = k;
-      const exactR = ((paperBin >> 10) << 3) | (best >> 6);
-      const exactG = (((paperBin >> 5) & 31) << 3) | ((best >> 3) & 7);
-      const exactB = ((paperBin & 31) << 3) | (best & 7);
       const paperOut = base.packed(exactR, exactG, exactB);
-      const barePaper = (i: number): boolean => {
-        const p = i * 4;
-        return (
-          visible[i] === 1 &&
-          Math.abs((data[p] as number) - exactR) <= 2 &&
-          Math.abs((data[p + 1] as number) - exactG) <= 2 &&
-          Math.abs((data[p + 2] as number) - exactB) <= 2
-        );
-      };
 
       // Soft neutral pixels. A slow gradient changes only every few pixels;
       // the flat pixels in between belong to it when a changing one is near.
@@ -1090,6 +1130,121 @@ export function analyzeRegions(
       uncleanPicture += pictureRegions.areas[l] as number;
   }
 
+  // --- 5b. Pale texture: light content that could be a missed picture --------
+  // Light pixels are ground, so the pale parts of a picture (a product photo
+  // on a white backdrop, cut into patches) are mapped like paper unless a
+  // darker part of the same picture makes it a solid object. What gives them
+  // away is texture: real paper is flat, a pale photo varies a little from
+  // pixel to pixel, in both directions. The anti-aliasing of text and lines
+  // varies too, but only right next to ink; a gradient that runs along one
+  // axis (a title bar, a button) is constant along the other.
+  let paleTexture = 0;
+  {
+    const changing = new Uint8Array(n);
+    let any = 0;
+    // The backdrop of a photo may wobble by a single level. Only a lossy
+    // file has that much noise of its own; noise on the paper color itself
+    // is excluded below, whatever the file.
+    const paleStep = options.lossy ? REGION.paleStepLossy : 1;
+    const lightStep = (p: number, j: number): number => {
+      if (!light[j]) return 0;
+      const q = j * 4;
+      return Math.max(
+        Math.abs((data[p] as number) - (data[q] as number)),
+        Math.abs((data[p + 1] as number) - (data[q + 1] as number)),
+        Math.abs((data[p + 2] as number) - (data[q + 2] as number)),
+      );
+    };
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        const i = row + x;
+        if (!light[i] || kind[i] || shadowKind[i] || !lightEdge[i]) continue;
+        const p = i * 4;
+        const across = Math.max(
+          x > 0 ? lightStep(p, i - 1) : 0,
+          x + 1 < width ? lightStep(p, i + 1) : 0,
+        );
+        if (across < paleStep || across > REGION.shadowSoft) continue;
+        const along = Math.max(
+          y > 0 ? lightStep(p, i - width) : 0,
+          y + 1 < height ? lightStep(p, i + width) : 0,
+        );
+        if (along < paleStep || along > REGION.shadowSoft) continue;
+        changing[i] = 1;
+        any++;
+      }
+    }
+    if (any >= REGION.paleArea / 4) {
+      const reach = options.lossy || variationMin > 1 ? REGION.paleReachNoisy : REGION.paleReach;
+      const toChange = distanceTo(changing, width, height, 3);
+      const toSolid = distanceTo(solidMask, width, height, reach + 1);
+      const pale = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        if (
+          light[i] &&
+          !kind[i] &&
+          !shadowKind[i] &&
+          (toChange[i] as number) <= 2 &&
+          (toSolid[i] as number) > reach &&
+          // Dither on the paper itself is paper.
+          !barePaper(i)
+        )
+          pale[i] = 1;
+      }
+      const deep = depthInside(pale, width, height, REGION.paleDepth);
+      const patches = labelComponents(pale, width, height, 8);
+      const pCount = patches.count + 1;
+      const thick = new Uint8Array(pCount);
+      // A glow, the far end of a shadow or the ringing around text melts into
+      // the paper: stepping out of the patch changes next to nothing. A pale
+      // picture ends at an edge. Outline pixels next to ink say neither.
+      const outline = new Int32Array(pCount);
+      const melting = new Int32Array(pCount);
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          const l = patches.labels[i] as number;
+          if (!l) continue;
+          if ((deep[i] as number) >= REGION.paleDepth) thick[l] = 1;
+          const p = i * 4;
+          let out = false;
+          let melts = false;
+          const look = (j: number) => {
+            if (pale[j]) return;
+            if (visible[j] && (toSolid[j] as number) <= reach && !shadowKind[j]) return;
+            out = true;
+            if (shadowKind[j] || (light[j] && !kind[j] && lightStep(p, j) <= REGION.paleMelt))
+              melts = true;
+          };
+          if (x > 0) look(i - 1);
+          if (x + 1 < width) look(i + 1);
+          if (y > 0) look(i - width);
+          if (y + 1 < height) look(i + width);
+          if (out) outline[l]!++;
+          if (melts) melting[l]!++;
+        }
+      }
+      for (let l = 1; l < pCount; l++) {
+        if (
+          thick[l] &&
+          (patches.areas[l] as number) >= REGION.paleArea &&
+          (melting[l] as number) < (outline[l] as number) * REGION.paleMeltShare
+        )
+          paleTexture += patches.areas[l] as number;
+        else thick[l] = 0;
+      }
+      if (options.inspect) {
+        const found = new Uint8Array(n);
+        for (let i = 0; i < n; i++)
+          if (pale[i]) found[i] = thick[patches.labels[i] as number] ? 1 : 2;
+        options.inspect.pale = found;
+        options.inspect.changing = changing;
+      }
+    }
+  }
+
   // --- 6. The plan: frozen pixels and the fringe ------------------------------
   const keep = new Uint8Array(n);
   const overrides = new Overrides();
@@ -1212,6 +1367,7 @@ export function analyzeRegions(
     inkStandalone: 0,
     keptDim: 0,
     shadow: shadowCount,
+    paleTexture,
     inkPieces: 0,
     canvasRim: 0,
     canvasRimLight: 0,
@@ -1259,6 +1415,10 @@ export function analyzeRegions(
     }
   }
 
+  if (options.inspect) {
+    options.inspect.kind = kind;
+    options.inspect.shadow = shadowKind;
+  }
   return {
     width,
     height,

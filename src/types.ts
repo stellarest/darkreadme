@@ -106,6 +106,11 @@ export interface RegionMetrics {
   inkStandaloneShare: number;
   /** Pixels treated as shadow. */
   shadowShare: number;
+  /**
+   * Light, softly textured ground outside kept regions: possibly a pale
+   * picture that was not recognized as one.
+   */
+  paleTextureShare: number;
   /** Small separate pieces of ink outside kept regions: glyphs, mostly. */
   inkPieces: number;
   /**

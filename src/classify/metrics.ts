@@ -278,6 +278,7 @@ export function measure(image: RgbaImage, plan?: RegionPlan): ImageMetrics {
             inkEntangledShare: share(s.inkEntangled, s.visible),
             inkStandaloneShare: share(s.inkStandalone, s.visible),
             shadowShare: share(s.shadow, s.visible),
+            paleTextureShare: share(s.paleTexture, s.visible),
             inkPieces: s.inkPieces,
             canvasRimLightShare: share(s.canvasRimLight, s.canvasRim),
             photoTilesOutside,

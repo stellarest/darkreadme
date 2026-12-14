@@ -432,3 +432,71 @@ describe('shadows', () => {
     expect(pixel(out, 80, 30)).toEqual(base.rgb8(...INK));
   });
 });
+
+describe('pale texture: light content that could be a missed picture', () => {
+  /** A light patch that is nearly flat but wobbles by one or two levels, like a photo backdrop. */
+  function backdrop(image: RgbaImage, x: number, y: number, w: number, h: number, level: number) {
+    for (let yy = 0; yy < h; yy++) {
+      for (let xx = 0; xx < w; xx++) {
+        const noise = Math.imul(xx * 374761393 + yy * 668265263, 1274126177) >>> 24;
+        const v = level + (noise % 3) - 1 + Math.round((xx + yy) / 24);
+        rect(image, x + xx, y + yy, 1, 1, [v, v, v + 3]);
+      }
+    }
+  }
+  const pale = (image: RgbaImage) => analyzeRegions(image, base).stats.paleTexture;
+
+  it('finds pale photo patches that end at an edge', () => {
+    const image = canvas(200, 120);
+    backdrop(image, 20, 20, 60, 60, 218);
+    backdrop(image, 100, 20, 60, 60, 232);
+    expect(pale(image)).toBeGreaterThan(2 * 50 * 50);
+  });
+
+  it('does not count flat paper, flat pastel panels or dither on the paper', () => {
+    const image = canvas(200, 120);
+    rect(image, 20, 20, 60, 60, [219, 234, 254]);
+    frame(image, 100, 20, 60, 60, 2, INK);
+    for (let y = 0; y < 120; y++)
+      for (let x = 0; x < 200; x++)
+        if (Math.imul(x * 7919 + y * 104729, 2654435761) >>> 28 === 0 && x > 170)
+          rect(image, x, y, 1, 1, [254, 255, 254]);
+    expect(pale(image)).toBe(0);
+  });
+
+  it('does not count a glow that melts into the paper', () => {
+    const image = canvas(200, 120);
+    rect(image, 60, 40, 80, 40, INK);
+    for (let y = 0; y < 120; y++) {
+      for (let x = 0; x < 200; x++) {
+        const d = Math.max(60 - x, x - 139, 40 - y, y - 79, 0);
+        if (d === 0 || d > 24) continue;
+        const v = 255 - Math.round((24 - d) * 1.5) + ((x * 3 + y * 5) % 2);
+        rect(image, x, y, 1, 1, [v, v, v]);
+      }
+    }
+    expect(pale(image)).toBe(0);
+  });
+
+  it('does not count a gradient that runs along one axis', () => {
+    const image = canvas(200, 120);
+    for (let y = 0; y < 60; y++) rect(image, 20, 20 + y, 160, 1, [250 - y, 250 - y, 252 - y]);
+    expect(pale(image)).toBe(0);
+  });
+
+  it('does not count the anti-aliasing around text and lines', () => {
+    const image = canvas(200, 120);
+    for (let y = 20; y < 100; y += 6) {
+      rect(image, 20, y, 160, 1, [200, 200, 200]);
+      rect(image, 20, y + 1, 160, 1, INK);
+      rect(image, 20, y + 2, 160, 1, [228, 228, 228]);
+    }
+    expect(pale(image)).toBe(0);
+  });
+
+  it('leaves a kept photo out', () => {
+    const image = canvas(200, 120);
+    photo(image, 40, 20, 120, 80);
+    expect(pale(image)).toBe(0);
+  });
+});

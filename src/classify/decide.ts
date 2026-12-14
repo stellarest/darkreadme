@@ -48,6 +48,11 @@ export const THRESHOLDS = {
   pictureMajority: 0.5,
   /** Picture pixels that do not separate cleanly, from which nothing is converted. */
   uncleanPicture: 0.005,
+  /**
+   * Light, softly textured patches bounded by edges, from which the image may
+   * hold pale pictures the region analysis did not recognize.
+   */
+  paleTexture: 0.003,
   /** A mostly-picture image is still a figure when it has this much paper... */
   figurePaper: 0.1,
   /** ...and this much ink (captions, labels) around its pictures. */
@@ -138,6 +143,16 @@ export function decide(m: ImageMetrics): Classification {
       'mixed-content',
       0.6 + 0.4 * ramp(r.uncleanPictureShare, THRESHOLDS.uncleanPicture, 0.05),
       'a picture region does not separate cleanly from its surroundings',
+    );
+  }
+  // Pale pictures (product photos on a white backdrop, cut into patches) are
+  // light like paper and would be mapped like paper. Their texture gives them
+  // away; converting part of a picture is worse than missing a conversion.
+  if (r !== undefined && r.paleTextureShare >= THRESHOLDS.paleTexture) {
+    return skip(
+      'mixed-content',
+      0.6 + 0.4 * ramp(r.paleTextureShare, THRESHOLDS.paleTexture, 4 * THRESHOLDS.paleTexture),
+      'light textured areas could be pictures that were not detected',
     );
   }
   // A few loose photographic tiles are not enough to call it mixed, but they

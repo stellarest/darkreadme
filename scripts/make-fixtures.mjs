@@ -109,6 +109,19 @@ function photoPixels(w, h, seed = 7) {
   return sharp(data, { raw: { width: w, height: h, channels: 3 } });
 }
 
+/**
+ * The same landscape washed out toward white: a product photo on a white
+ * backdrop. `strength` is the share of the original contrast that is left.
+ */
+async function palePhotoHref(w, h, seed, strength) {
+  const { data } = await photoPixels(w, h, seed).raw().toBuffer({ resolveWithObject: true });
+  for (let i = 0; i < data.length; i++) data[i] = Math.round(255 - (255 - data[i]) * strength);
+  const png = await sharp(data, { raw: { width: w, height: h, channels: 3 } })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${png.toString('base64')}`;
+}
+
 // --- drawings ---------------------------------------------------------------
 
 const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -437,6 +450,86 @@ function clipartDiagram() {
     `<line x1="200" y1="148" x2="280" y2="148" stroke="#000" stroke-width="2"/>` +
     `<line x1="410" y1="148" x2="470" y2="148" stroke="#000" stroke-width="2"/>` +
     text(240, 140, 'HTTPS', { size: 12, anchor: 'middle' })
+  );
+}
+
+/**
+ * A figure in the style of a paper: boxes and labels on white, fed by a grid
+ * of small pale photo patches. Most patches are as light as the paper, so
+ * only their texture tells them from it; two have darker content.
+ * Patches: 56x56 at x = 40 + 64*col, y = 96 + 64*row (3x3).
+ */
+function palePatchFigure(patches) {
+  const box = (x, y, w, label) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="44" rx="8" fill="#ffffff" stroke="#000" stroke-width="2"/>` +
+    text(x + w / 2, y + 28, label, { size: 15, anchor: 'middle' });
+  let grid = '';
+  for (let k = 0; k < 9; k++) {
+    const x = 40 + 64 * (k % 3);
+    const y = 96 + 64 * Math.floor(k / 3);
+    grid += `<image x="${x}" y="${y}" width="56" height="56" xlink:href="${patches[k]}"/>`;
+  }
+  return (
+    `<rect width="640" height="360" fill="#ffffff"/>` +
+    text(40, 44, 'Patches go through a shared layer', { size: 20, weight: 700 }) +
+    text(40, 68, 'Each patch is embedded on its own.', { size: 13, fill: '#57606a' }) +
+    grid +
+    `<path d="M232,188 h48" stroke="#000" stroke-width="2" fill="none"/>` +
+    box(280, 166, 150, 'Patch embedding') +
+    `<path d="M430,188 h40" stroke="#000" stroke-width="2" fill="none"/>` +
+    box(470, 166, 130, 'Mixer layers') +
+    text(355, 240, 'one vector per patch', { size: 12, anchor: 'middle', fill: '#57606a' })
+  );
+}
+
+/**
+ * A filled contour plot on a sequential scale from near white to deep blue,
+ * with its legend: the tones must keep their order in the dark variant.
+ * Legend: x 520..544, 13 bands of 20 px from y = 60 (deepest) to y = 320.
+ * Plot: 60..460 x 60..320, concentric bands around (260, 190).
+ */
+const SEQUENTIAL_SCALE = [
+  '#f7fbff',
+  '#e3eef9',
+  '#d0e1f2',
+  '#b7d4ea',
+  '#94c4df',
+  '#6baed6',
+  '#4a98c9',
+  '#2e7ebc',
+  '#1764ab',
+  '#084a91',
+  '#083674',
+  '#08306b',
+  '#06255a',
+];
+function contourPlot() {
+  const n = SEQUENTIAL_SCALE.length;
+  let plot = `<clipPath id="frame"><rect x="60" y="60" width="400" height="260"/></clipPath><g clip-path="url(#frame)">`;
+  for (let k = 0; k < n; k++) {
+    const t = 1 - k / n;
+    plot += `<ellipse cx="260" cy="190" rx="${Math.round(290 * t)}" ry="${Math.round(200 * t)}" fill="${SEQUENTIAL_SCALE[k]}" stroke="#5b7fb5" stroke-opacity="0.45" stroke-width="1"/>`;
+  }
+  plot += `</g><rect x="60" y="60" width="400" height="260" fill="none" stroke="#000" stroke-width="1"/>`;
+  let legend = '';
+  for (let k = 0; k < n; k++)
+    legend += `<rect x="520" y="${60 + 20 * (n - 1 - k)}" width="24" height="20" fill="${SEQUENTIAL_SCALE[k]}"/>`;
+  legend += `<rect x="520" y="60" width="24" height="260" fill="none" stroke="#000" stroke-width="1"/>`;
+  for (let k = 0; k <= 4; k++)
+    legend +=
+      `<path d="M544,${60 + 65 * k} h5" stroke="#000" stroke-width="1"/>` +
+      text(554, 65 + 65 * k, String(20 - 15 * k), { size: 13 });
+  let axes = '';
+  for (let k = 0; k <= 4; k++)
+    axes +=
+      text(60 + 100 * k, 340, String(-512 + 256 * k), { size: 12, anchor: 'middle' }) +
+      text(52, 64 + 65 * k, String(512 - 256 * k), { size: 12, anchor: 'end' });
+  return (
+    `<rect width="640" height="360" fill="#ffffff"/>` +
+    text(60, 40, 'Average spectrum (dB)', { size: 18, weight: 700 }) +
+    plot +
+    legend +
+    axes
   );
 }
 
@@ -769,6 +862,25 @@ async function main() {
   await save(
     'screenshot-photo-edge.png',
     await render(svgDoc(640, 400, screenshotPhotoAtEdge(edgeHref)))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+
+  // round 3A: pale photo patches (skip), a sequential color scale (monotonic)
+  const patches = [];
+  for (let k = 0; k < 9; k++)
+    patches.push(await palePhotoHref(56, 56, 40 + k, k === 4 || k === 7 ? 0.7 : 0.16));
+  await save(
+    'figure-pale-patches.png',
+    await render(svgDoc(640, 360, palePatchFigure(patches)))
+      .flatten({ background: '#fff' })
+      .png()
+      .toBuffer(),
+  );
+  await save(
+    'chart-sequential-scale.png',
+    await render(svgDoc(640, 360, contourPlot()))
       .flatten({ background: '#fff' })
       .png()
       .toBuffer(),

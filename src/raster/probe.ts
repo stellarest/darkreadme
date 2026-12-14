@@ -53,6 +53,11 @@ export function isLosslessWebp(buf: Uint8Array): boolean {
   return false;
 }
 
+/** True when the file stores its pixels lossily: JPEG, or WebP that is not lossless. */
+export function isLossy(info: RasterInfo): boolean {
+  return info.format === 'jpeg' || (info.format === 'webp' && !info.webpLossless);
+}
+
 const DEPTH_BITS: Record<string, number> = { uchar: 8, char: 8, ushort: 16, short: 16 };
 
 /** Read metadata. Throws if the bytes are not an image sharp can open. */
