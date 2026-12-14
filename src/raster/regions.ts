@@ -137,8 +137,14 @@ export const REGION = {
   shadowRange: 10,
   /** Shadow: largest share of its pixels at one value; more is a flat fill. */
   shadowFlat: 0.5,
-  /** Shadow: smallest share of its outline that lies against bare paper. */
+  /** Shadow: smallest share of its outline that fades into bare paper. */
   shadowFade: 0.15,
+  /**
+   * Shadow: how far (px) its faint end is followed toward the paper, and how
+   * many pixels in a row may stay at one value on the way.
+   */
+  shadowTail: 16,
+  shadowTailFlat: 3,
   /** An object this neutral and this smooth is shading, not a picture. */
   shadingNeutral: 0.9,
   shadingTexture: 0.5,
@@ -466,7 +472,7 @@ export function analyzeRegions(
     // into the paper. Mapped like ink it would glow; it takes the mapped
     // paper color instead. It is recognized as a connected patch of soft
     // neutral steps that has some width, spans a range of values, is not
-    // mostly one value, and borders bare paper. Hard steps are never part of
+    // mostly one value, and fades into bare paper. Hard steps are never part of
     // it, so borders, grid lines, the edges of flat gray fills and the cores
     // of lines and text stay with the base mapping; a gradient fill inside a
     // border does not touch the paper and stays as well.
@@ -545,22 +551,26 @@ export function analyzeRegions(
           if (
             thick[l] &&
             (parts.areas[l] as number) >= REGION.shadowArea &&
-            (lightestValue[l] as number) - (darkestValue[l] as number) >= REGION.shadowRange &&
-            (fades[l] as number) >= (rim[l] as number) * REGION.shadowFade
+            (lightestValue[l] as number) - (darkestValue[l] as number) >= REGION.shadowRange
           )
             slot[l] = slots++;
         }
         if (slots > 0) {
+          // The pixels near the paper color do not count: in a clean rendering
+          // the long faint end of a shadow is most of its area, and would make
+          // it look like a flat fill.
           const hist = new Uint32Array(slots * 256);
+          const counted = new Uint32Array(slots);
           for (let i = 0; i < n; i++) {
             const l = parts.labels[i] as number;
-            if (l && (slot[l] as number) >= 0)
-              hist[(slot[l] as number) * 256 + (value[i] as number)]!++;
+            if (!l || (slot[l] as number) < 0 || isPaper(i)) continue;
+            hist[(slot[l] as number) * 256 + (value[i] as number)]!++;
+            counted[slot[l] as number]!++;
           }
-          const accepted = new Uint8Array(pCount);
+          const shaded = new Uint8Array(pCount);
           for (let l = 1; l < pCount; l++) {
             const k = slot[l] as number;
-            if (k < 0) continue;
+            if (k < 0 || (counted[k] as number) < REGION.shadowArea) continue;
             // Largest share of the part within a narrow band of values.
             let window = 0;
             let most = 0;
@@ -569,14 +579,66 @@ export function analyzeRegions(
               if (v >= 7) window -= hist[k * 256 + v - 7] as number;
               if (window > most) most = window;
             }
-            if (most < (parts.areas[l] as number) * REGION.shadowFlat) accepted[l] = 1;
+            if (most < (counted[k] as number) * REGION.shadowFlat) shaded[l] = 1;
+          }
+          // The faint end of such a part. Where the paper is noisy, its last
+          // values before the paper change too slowly to count as changing:
+          // the part ends short of the bare paper, and what is left would be
+          // mapped like slightly dark paper, a faint arc around the place of
+          // the shadow. Follow the fade outward for as long as it keeps
+          // getting lighter.
+          const tail: number[] = [];
+          for (let i = 0; i < n; i++) if (shaded[parts.labels[i] as number]) tail.push(i);
+          const own = tail.length;
+          /** The part whose fade a pixel continues. */
+          const tailOf = new Int32Array(n);
+          const reached = new Uint8Array(n);
+          const level = new Uint8Array(n);
+          for (let head = 0; head < tail.length; head++) {
+            const i = tail[head] as number;
+            const far = reached[i] as number;
+            if (far >= REGION.shadowTail) continue;
+            const l = head < own ? (parts.labels[i] as number) : (tailOf[i] as number);
+            const v = value[i] as number;
+            const x = i % width;
+            for (const j of [
+              x > 0 ? i - 1 : -1,
+              x + 1 < width ? i + 1 : -1,
+              i - width,
+              i + width,
+            ]) {
+              if (j < 0 || j >= n || tailOf[j] || shaded[parts.labels[j] as number]) continue;
+              // A soft neutral pixel near the paper color, not the paper itself.
+              const w = value[j] as number;
+              if (w < v || !isPaper(j) || barePaper(j)) continue;
+              const still = w > v ? 0 : (level[i] as number) + 1;
+              if (still > REGION.shadowTailFlat) continue;
+              tailOf[j] = l;
+              reached[j] = far + 1;
+              level[j] = still;
+              tail.push(j);
+            }
+          }
+          // A shadow fades into bare paper, by itself or at its faint end. A
+          // gradient fill inside a border does not.
+          for (let head = own; head < tail.length; head++) {
+            const i = tail[head] as number;
+            const x = i % width;
+            if (
+              (x > 0 && barePaper(i - 1)) ||
+              (x + 1 < width && barePaper(i + 1)) ||
+              (i >= width && barePaper(i - width)) ||
+              (i + width < n && barePaper(i + width))
+            )
+              fades[tailOf[i] as number]!++;
           }
           shadowOut = new Int32Array(1).fill(paperOut);
-          for (let i = 0; i < n; i++) {
-            if (accepted[parts.labels[i] as number]) {
-              shadowKind[i] = 1;
-              shadowCount++;
-            }
+          for (let head = 0; head < tail.length; head++) {
+            const i = tail[head] as number;
+            const l = head < own ? (parts.labels[i] as number) : (tailOf[i] as number);
+            if ((fades[l] as number) < (rim[l] as number) * REGION.shadowFade) continue;
+            shadowKind[i] = 1;
+            shadowCount++;
           }
         }
       }

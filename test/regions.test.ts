@@ -546,6 +546,104 @@ describe('shadows', () => {
     expect(pixel(out, 100, 80)).toEqual([...base.bg]);
   });
 
+  /** A box whose shadow fades the way a blur does: fast at first, then a long faint end. */
+  function boxWithBlurredShadow(noise: boolean): RgbaImage {
+    const image = canvas(300, 220);
+    let seed = 7;
+    const rand = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let y = 0; y < 220; y++) {
+      for (let x = 0; x < 300; x++) {
+        const dx = Math.max(60 - x, x - 200, 0);
+        const dy = Math.max(60 - y, y - 140, 0);
+        const d = Math.hypot(dx, dy);
+        const shade = d === 0 ? 0 : 130 * Math.exp(-(d * d) / 128);
+        const v = Math.round(255 - shade) - (noise ? Math.floor(rand() * 3) : 0);
+        rect(image, x, y, 1, 1, [v, v, v]);
+      }
+    }
+    frame(image, 60, 60, 141, 81, 2, INK);
+    rect(image, 62, 62, 137, 77, WHITE);
+    return image;
+  }
+
+  it.each([
+    ['a clean rendering', false],
+    ['noisy paper', true],
+  ])('follows a blurred shadow to its faint end on %s', (_name, noise) => {
+    const { out, plan } = run(boxWithBlurredShadow(noise));
+    expect(plan.stats.shadow).toBeGreaterThan(3000);
+    // From the dark part next to the box out to where it meets the paper:
+    // the background, or what nearly white paper becomes, never a lighter ring.
+    for (let d = 3; d <= 40; d++) {
+      for (const [x, y] of [
+        [130, 140 + d],
+        [200 + d, 100],
+        [130, 60 - d],
+      ] as const) {
+        const [r, g, b] = pixel(out, x, y) as [number, number, number];
+        expect(r - base.bg[0], `${x},${y}`).toBeLessThanOrEqual(3);
+        expect(g - base.bg[1], `${x},${y}`).toBeLessThanOrEqual(3);
+        expect(b - base.bg[2], `${x},${y}`).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it('leaves no faint arc where a shadow meets noisy paper', () => {
+    // The values of a real export, pixel by pixel away from the box: steps of
+    // four or five at first, then two, then one. On noisy paper only the
+    // larger steps count as a gradient, so the soft patch ends before the
+    // bare paper color: it is a shadow all the same, to its very end.
+    const fade = [
+      97, 107, 112, 117, 122, 127, 132, 138, 145, 152, 158, 165, 172, 179, 185, 190, 196, 201, 206,
+      211, 216, 220, 225, 229, 233, 236, 239, 242, 244, 246, 248, 250, 252, 253, 254,
+    ];
+    const image = canvas(320, 240);
+    let seed = 11;
+    const rand = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let y = 0; y < 240; y++) {
+      for (let x = 0; x < 320; x++) {
+        const dx = Math.max(80 - x, x - 220, 0);
+        const dy = Math.max(70 - y, y - 150, 0);
+        const d = Math.round(Math.hypot(dx, dy));
+        // The noise of a re-saved export: a third of the pixels one step darker.
+        const v =
+          (d >= 1 && d <= fade.length ? (fade[d - 1] as number) : 255) - (rand() < 0.35 ? 1 : 0);
+        rect(image, x, y, 1, 1, [v, v, v]);
+      }
+    }
+    frame(image, 80, 70, 141, 81, 2, INK);
+    rect(image, 82, 72, 137, 77, WHITE);
+    const { out, plan } = run(image);
+    expect(plan.stats.shadow).toBeGreaterThan(3000);
+    for (let d = 3; d <= 45; d++) {
+      for (const [x, y] of [
+        [150, 150 + d],
+        [220 + d, 110],
+        [150, 70 - d],
+        [80 - d, 110],
+      ] as const) {
+        const [r] = pixel(out, x, y) as [number, number, number];
+        expect(r - base.bg[0], `${x},${y}`).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it('does not take a pale panel with soft edges for a shadow', () => {
+    // Nearly the paper color all over, fading out at its edge: a flat fill.
+    const image = canvas(300, 200);
+    for (let y = 0; y < 200; y++) {
+      for (let x = 0; x < 300; x++) {
+        const d = Math.max(60 - x, x - 240, 50 - y, y - 150, 0);
+        if (d > 6) continue;
+        const v = Math.round(240 + (15 * d) / 7);
+        rect(image, x, y, 1, 1, [v, v, v]);
+      }
+    }
+    const { out, plan } = run(image);
+    expect(plan.stats.shadow).toBe(0);
+    expect(pixel(out, 150, 100)).toEqual(base.rgb8(240, 240, 240));
+  });
+
   it('can be switched off, and then the shadow glows', () => {
     const image = boxWithShadow();
     const out: RgbaImage = { ...image, data: Buffer.from(image.data) };
