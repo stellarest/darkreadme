@@ -1,11 +1,14 @@
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
+import { createBaseMapping } from '../src/color/base.js';
 import { srgb8ToOklab } from '../src/color/oklab.js';
 import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
 import { decodeRgba } from '../src/raster/pixels.js';
 import { isApng, isLosslessWebp, probeRaster } from '../src/raster/probe.js';
+import { analyzeRegions } from '../src/raster/regions.js';
 import {
   transformPixels,
+  transformPixelsSelective,
   transformRaster,
   UnsupportedImageError,
 } from '../src/raster/transform.js';
@@ -218,6 +221,35 @@ describe('transformRaster', () => {
       expect(out.data.length, name).toBeLessThanOrEqual(input.length * 1.3);
     }
   });
+
+  it('writes a large PNG without loss and deterministically', async () => {
+    // Above two megapixels the encoder uses a faster setting. More than 256
+    // colors, so the truecolor path is the one that is checked.
+    const width = 1800;
+    const height = 1200;
+    const data = Buffer.alloc(width * height * 4, 255);
+    for (let y = 100; y < 1100; y++) {
+      for (let x = 100; x < 1700; x++) {
+        const p = (y * width + x) * 4;
+        const bar = Math.floor((x - 100) / 200) % 2 === 0;
+        data[p] = bar ? 20 + ((x * 7) % 200) : 255;
+        data[p + 1] = bar ? 20 + ((y * 5) % 200) : 255;
+        data[p + 2] = bar ? 40 : 255;
+      }
+    }
+    const input = await sharp(data, { raw: { width, height, channels: 4 } })
+      .removeAlpha()
+      .png()
+      .toBuffer();
+    const expected = await decodeRgba(input);
+    const base = createBaseMapping({ bg: t.options.bg, fg: t.options.fg });
+    transformPixelsSelective(expected, base, analyzeRegions(expected, base));
+    const out = await transformRaster(input, t);
+    const again = await transformRaster(input, t);
+    expect(out.data.equals(again.data)).toBe(true);
+    expect((await probeRaster(out.data)).format).toBe('png');
+    expect((await decodeRgba(out.data)).data.equals(expected.data)).toBe(true);
+  }, 30_000);
 
   it('rejects animated and unsupported inputs', async () => {
     for (const name of ['animated.gif', 'animated.webp', 'animated.png']) {

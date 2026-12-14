@@ -198,6 +198,16 @@ describe('kept regions: pictures', () => {
     expect(plan.stats.pictures).toBe(1);
   });
 
+  it('keeps a light area that takes most of one side of a photo', () => {
+    const image = canvas(320, 240);
+    photo(image, 40, 30, 200, 160);
+    // A white sky along two thirds of the right side, open to the paper.
+    rect(image, 205, 55, 35, 105, WHITE);
+    const { out, plan } = run(image);
+    expect(identical(image, out, 40, 30, 200, 160)).toBe(true);
+    expect(plan.stats.pictures).toBe(1);
+  });
+
   it('reports a photo that runs off the image as unclean', () => {
     const image = canvas(320, 240);
     photo(image, 0, 60, 160, 120);
