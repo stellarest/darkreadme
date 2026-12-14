@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { createBaseMapping, liftHue, LIFT_KNEE } from '../src/color/base.js';
+import {
+  createBaseMapping,
+  DEPTH_GAIN,
+  LIFT_CONTRAST,
+  liftToLuminance,
+  VIVID_FROM,
+  VIVID_FULL,
+} from '../src/color/base.js';
 import {
   contrastRatio,
   relativeLuminance8,
   srgb8ToOklab,
+  srgbToLinear,
   srgbToOklab,
 } from '../src/color/oklab.js';
 import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
@@ -65,29 +73,89 @@ describe('base mapping: neutral axis', () => {
   });
 });
 
-describe('base mapping: linearity along blends with white and with black', () => {
-  const colors: [number, number, number][] = [
-    [1, 0.6, 0],
-    [0.1, 0.3, 0.9],
-    [0.9, 0.1, 0.4],
-    [0, 0, 1],
-    [0.2, 0.8, 0.3],
-    [0.5, 0.5, 0.5],
-  ];
-  const mix = (a: number[], b: number[], t: number) =>
+describe('base mapping: blends with white and with black', () => {
+  const mix = (a: readonly number[], b: readonly number[], t: number) =>
     a.map((v, i) => v * (1 - t) + (b[i] as number) * t) as [number, number, number];
+  const y = (c: readonly number[]) =>
+    0.2126 * srgbToLinear(c[0] as number) +
+    0.7152 * srgbToLinear(c[1] as number) +
+    0.0722 * srgbToLinear(c[2] as number);
+  const WHITE = [1, 1, 1] as const;
+  const BLACK = [0, 0, 0] as const;
 
-  it.each([
-    ['white', [1, 1, 1]],
-    ['black', [0, 0, 0]],
-  ] as const)('a blend with %s maps to the same blend of the mapped ends', (_name, end) => {
-    const mappedEnd = base.rgb(end[0], end[1], end[2]);
-    for (const color of colors) {
-      const mappedColor = base.rgb(...color);
+  // Ink and colors without a black part: an edge pixel against the paper is
+  // exactly the blend of the mapped color and the mapped paper.
+  const exact: [number, number, number][] = [
+    [0.5, 0.5, 0.5], // gray
+    [0.14, 0.16, 0.18], // dark ink with a tint
+    [0.2, 0.25, 0.33], // slate
+    [0, 0, 1], // pure blue: lifted, but as a pure hue
+    [1, 0.6, 0], // orange
+    [1, 0.8, 0.8], // pastel
+    [0.2, 1, 0.3], // vivid green
+  ];
+  it('a blend with white maps exactly to the same blend of the mapped ends', () => {
+    const paper = base.rgb(1, 1, 1);
+    for (const color of exact) {
+      const mapped = base.rgb(...color);
       for (let t = 0; t <= 1.0001; t += 0.125) {
-        const got = base.rgb(...mix(color, [...end], t));
-        const want = mix(mappedColor, mappedEnd, t);
-        for (let c = 0; c < 3; c++) expect(got[c]).toBeCloseTo(want[c] as number, 6);
+        const got = base.rgb(...mix(color, WHITE, t));
+        const want = mix(mapped, paper, t);
+        for (let c = 0; c < 3; c++) expect(got[c], `${color} ${t}`).toBeCloseTo(want[c]!, 6);
+      }
+    }
+  });
+
+  // A vivid color with a black part is kept, or lifted just enough. Its
+  // blends with white get darker like the exact blend until they would not
+  // read; then they hold that contrast for a while, and fall to the paper.
+  // Every edge pixel lies between the color itself and the exact blend: never
+  // lighter than the color (no halo), never darker than the blend (no dark
+  // rim).
+  const lifted: [number, number, number][] = [
+    [0.75, 0.53, 0], // dark yellow that reads
+    [0.2, 0.9, 0.3], // vivid green that reads
+    [0, 0.39, 0], // dark green
+    [0.5, 0, 0], // dark red
+    [0, 0, 0.5], // navy
+    [0.1, 0.3, 0.9],
+    [0.04, 0.41, 0.85], // link blue
+    [0.1, 0.5, 0.22],
+    [0.55, 0.34, 0.29], // brown
+  ];
+  it('a vivid color with a black part blends with white between its own color and the exact blend', () => {
+    const paper = base.rgb(1, 1, 1);
+    for (const color of lifted) {
+      const mapped = base.rgb(...color);
+      let previous = Infinity;
+      for (let t = 0; t <= 1.0001; t += 1 / 64) {
+        const got = base.rgb(...mix(color, WHITE, t));
+        const blend = mix(mapped, paper, t);
+        expect(y(got), `${color} ${t}`).toBeLessThanOrEqual(y(mapped) + 1e-3);
+        expect(y(got), `${color} ${t}`).toBeGreaterThanOrEqual(y(blend) - 1e-3);
+        // More paper never makes it lighter.
+        expect(y(got)).toBeLessThanOrEqual(previous + 1e-3);
+        previous = y(got);
+      }
+    }
+  });
+
+  it('a blend of a neutral color with black is exact; of any color, it never dips below both ends', () => {
+    const ink = base.rgb(0, 0, 0);
+    const gray = base.rgb(0.5, 0.5, 0.5);
+    for (let t = 0; t <= 1.0001; t += 0.125) {
+      const got = base.rgb(...mix([0.5, 0.5, 0.5], BLACK, t));
+      const want = mix(gray, ink, t);
+      for (let c = 0; c < 3; c++) expect(got[c]).toBeCloseTo(want[c]!, 6);
+    }
+    // The edge between a color and black ink on it: no pixel darker than
+    // the darker of the two ends (the mapped color; the ink is light).
+    for (const color of [...exact, ...lifted]) {
+      const floor = Math.min(y(base.rgb(...color)), y(ink));
+      for (let t = 0; t <= 1.0001; t += 1 / 64) {
+        expect(y(base.rgb(...mix(color, BLACK, t))), `${color} ${t}`).toBeGreaterThanOrEqual(
+          Math.min(floor, LIFT_CONTRAST * (bgLuminance + 0.05) - 0.05) - 2e-3,
+        );
       }
     }
   });
@@ -155,19 +223,49 @@ describe('base mapping: colors', () => {
     expect(base.rgb8(255, 128, 0)).toEqual([255, 128, 0]);
   });
 
-  it('lifts dark pure hues to a lightness that reads on the dark page', () => {
-    const dark: [number, number, number][] = [
+  // The most contrast a lifted color may end with: LIFT_CONTRAST, the margin
+  // for rounding, and the share a black part adds (DEPTH_GAIN).
+  const liftLimit = (color: [number, number, number]): number => {
+    const white = Math.min(...color);
+    const black = 1 - Math.max(...color) / 255;
+    const own = color.map((v) => srgbToLinear((v - white) / (255 - white)));
+    const target = LIFT_CONTRAST * (bgLuminance + 0.05) - 0.05;
+    const missing = Math.max(0, target - (0.2126 * own[0]! + 0.7152 * own[1]! + 0.0722 * own[2]!));
+    return LIFT_CONTRAST + 0.12 + (DEPTH_GAIN * black * missing) / (bgLuminance + 0.05);
+  };
+
+  it('lifts dark vivid colors to the contrast that reads on the dark page, and no further', () => {
+    // No white and no black in these: exactly as far as needed.
+    const pure: [number, number, number][] = [
       [0, 0, 255],
+      [80, 0, 255],
+      [140, 0, 255],
+      [0, 40, 255],
+    ];
+    for (const color of pure) {
+      const out = base.rgb8(...color);
+      const contrast = contrastRatio(luminance(out), bgLuminance);
+      expect(contrast, String(color)).toBeGreaterThanOrEqual(LIFT_CONTRAST);
+      expect(contrast, String(color)).toBeLessThan(LIFT_CONTRAST + 0.12);
+    }
+    // With a black part: a little further, by no more than the black part allows.
+    const dark: [number, number, number][] = [
       [0, 0, 160],
       [60, 0, 200],
       [90, 0, 140],
       [139, 0, 0],
       [0, 60, 120],
-      [28, 42, 122],
+      [0, 120, 0],
+      [128, 0, 0],
+      [0, 0, 128],
+      [75, 0, 130],
     ];
     for (const color of dark) {
       const out = base.rgb8(...color);
-      expect(contrastRatio(luminance(out), bgLuminance)).toBeGreaterThan(4.4);
+      const contrast = contrastRatio(luminance(out), bgLuminance);
+      expect(contrast, String(color)).toBeGreaterThanOrEqual(LIFT_CONTRAST);
+      expect(contrast, String(color)).toBeLessThan(liftLimit(color));
+      expect(contrast, String(color)).toBeLessThan(LIFT_CONTRAST + 2);
       expect(srgb8ToOklab(...out).L).toBeGreaterThan(srgb8ToOklab(...color).L);
     }
     // Blue stays blue.
@@ -176,19 +274,142 @@ describe('base mapping: colors', () => {
     expect(blue[2]).toBeGreaterThan(blue[1]);
   });
 
-  it('lifts the pure hue continuously around the hue circle and only below the knee', () => {
-    expect(liftHue(1, 1, 0)).toEqual([1, 1, 0]);
-    expect(liftHue(1, 0, 0)).toEqual([1, 0, 0]);
-    expect(liftHue(1, 0, 1)).toEqual([1, 0, 1]);
-    let previous = liftHue(0, 0, 1);
+  it('keeps the deep tones of a color scale apart: the deeper, the lighter', () => {
+    // All of these are too dark to read; lifted to one and the same contrast
+    // they would be one color.
+    const scales: [number, number, number][][] = [
+      [
+        [46, 126, 188],
+        [23, 100, 171],
+        [8, 74, 145],
+        [8, 54, 116],
+        [8, 48, 107],
+      ],
+      [
+        [0, 0, 230],
+        [0, 0, 200],
+        [0, 0, 170],
+        [0, 0, 140],
+      ],
+      [
+        [203, 24, 29],
+        [165, 15, 21],
+        [103, 0, 13],
+      ],
+    ];
+    for (const scale of scales) {
+      const contrasts = scale.map((color) =>
+        contrastRatio(luminance(base.rgb8(...color)), bgLuminance),
+      );
+      for (let k = 1; k < contrasts.length; k++)
+        expect(contrasts[k]!, String(scale[k])).toBeGreaterThan(contrasts[k - 1]! * 1.02);
+    }
+  });
+
+  it('does not change a vivid color that already reads, but for its white part', () => {
+    // No white part: exact fixed points.
+    for (const color of [
+      [191, 135, 0],
+      [128, 128, 0],
+      [0, 160, 60],
+      [255, 0, 0],
+      [230, 90, 0],
+    ] as [number, number, number][]) {
+      expect(base.rgb8(...color), String(color)).toEqual(color);
+    }
+    // With a white part and still readable without it: darker by exactly
+    // that part.
+    for (const color of [
+      [255, 127, 14],
+      [234, 88, 12],
+      [255, 200, 40],
+    ] as [number, number, number][]) {
+      const white = Math.min(...color) / 255;
+      expect(base.rgb8(...color), String(color)).toEqual(
+        color.map((v, c) => Math.round(v - white * (255 - DEFAULT_BG[c]!))),
+      );
+    }
+    // With a white part that costs it its contrast: lifted back to it, as
+    // long as it has black to give.
+    for (const color of [
+      [44, 160, 44],
+      [22, 163, 74],
+      [36, 150, 237],
+      [31, 119, 180],
+    ] as [number, number, number][]) {
+      const out = base.rgb8(...color);
+      const contrast = contrastRatio(luminance(out), bgLuminance);
+      expect(contrast, String(color)).toBeGreaterThanOrEqual(LIFT_CONTRAST);
+      expect(contrast, String(color)).toBeLessThan(liftLimit(color));
+      const before = srgb8ToOklab(...color);
+      const after = srgb8ToOklab(...out);
+      expect(
+        Math.hypot(after.L - before.L, after.a - before.a, after.b - before.b),
+        String(color),
+      ).toBeLessThan(0.08);
+    }
+  });
+
+  it('gives a chart line the color of its legend swatch, give or take the lift', () => {
+    // The swatch is a kept region: the original color. The line is mapped.
+    for (const color of [
+      [9, 105, 218],
+      [188, 76, 0],
+      [26, 127, 55],
+    ] as [number, number, number][]) {
+      const line = srgb8ToOklab(...base.rgb8(...color));
+      const swatch = srgb8ToOklab(...color);
+      // (The mapping of round 3A was 0.11, 0.19 and 0.31 away.)
+      expect(Math.hypot(line.L - swatch.L, line.a - swatch.a, line.b - swatch.b)).toBeLessThan(
+        0.09,
+      );
+    }
+  });
+
+  it('turns ink light whole, and blends into keeping a color between the two thresholds', () => {
+    const turned = (r: number, g: number, b: number) => {
+      // black -> fg, white -> bg, the hue as it is (none of these hues is lifted).
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      return [r, g, b].map((v, c) =>
+        Math.round((mn / 255) * DEFAULT_BG[c]! + (1 - mx / 255) * DEFAULT_FG[c]! + (v - mn)),
+      );
+    };
+    // Share of hue below VIVID_FROM: ink.
+    const ink: [number, number, number] = [60, 70, 50];
+    expect((70 - 50) / (255 - 50)).toBeLessThan(VIVID_FROM);
+    expect(base.rgb8(...ink)).toEqual(turned(...ink));
+    // Above VIVID_FULL and readable: kept.
+    const vivid: [number, number, number] = [0, 170, 30];
+    expect(170 / 255).toBeGreaterThan(VIVID_FULL);
+    expect(base.rgb8(...vivid)).toEqual(vivid);
+    // In between: between the two answers, on every channel.
+    const shade = 80 / 255;
+    expect(shade).toBeGreaterThan(VIVID_FROM);
+    expect(shade).toBeLessThan(VIVID_FULL);
+    const dark: [number, number, number] = [0, 80, 0];
+    const out = base.rgb8(...dark);
+    const all = turned(...dark);
+    for (let c = 0; c < 3; c++) {
+      expect(out[c]!).toBeLessThanOrEqual(all[c]!);
+      expect(out[c]!).toBeGreaterThanOrEqual(dark[c]!);
+    }
+    expect(out).not.toEqual(all);
+  });
+
+  it('lifts a pure hue continuously around the hue circle, and only when it is too dark', () => {
+    const target = LIFT_CONTRAST * (bgLuminance + 0.05) - 0.05;
+    expect(liftToLuminance(1, 1, 0, target)).toEqual([1, 1, 0]);
+    expect(liftToLuminance(1, 0, 0, target)).toEqual([1, 0, 0]);
+    expect(liftToLuminance(1, 0, 1, target)).toEqual([1, 0, 1]);
+    let previous = liftToLuminance(0, 0, 1, target);
     for (let i = 1; i <= 1000; i++) {
       // Walk from blue through magenta to red.
       const t = i / 1000;
       const hue: [number, number, number] = t <= 0.5 ? [t * 2, 0, 1] : [1, 0, 2 - t * 2];
-      const lifted = liftHue(...hue);
-      expect(srgbToOklab(...lifted).L).toBeGreaterThanOrEqual(
-        Math.min(LIFT_KNEE, srgbToOklab(...hue).L) - 1e-3,
-      );
+      const lifted = liftToLuminance(...hue, target);
+      const y = luminance(lifted.map((v) => Math.round(v * 255)));
+      expect(contrastRatio(y, bgLuminance)).toBeGreaterThan(LIFT_CONTRAST - 0.05);
       for (let c = 0; c < 3; c++)
         expect(Math.abs((lifted[c] as number) - (previous[c] as number))).toBeLessThan(0.02);
       previous = lifted;
