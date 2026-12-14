@@ -67,6 +67,42 @@ describe('manifest serialization', () => {
     expect(text.indexOf('"tool"')).toBeLessThan(text.indexOf('"engine"'));
   });
 
+  it('keeps the recorded decision, after the other keys, and only where there is one', () => {
+    const variants = new Map([
+      ['a.dark.png', record('a.png')],
+      [
+        'b.dark.png',
+        { ...record('b.png'), classified: { confidence: 0.93, reason: 'light-background' } },
+      ],
+    ]);
+    const text = serializeManifest({ variants });
+    expect(text.match(/"classified"/g)).toHaveLength(1);
+    expect(text).toContain(
+      '"engine": "raster-selective-3",\n      "classified": {\n        "reason": "light-background",\n        "confidence": 0.93\n      }',
+    );
+    const parsed = parseManifest(text).variants;
+    expect(parsed.get('a.dark.png')?.classified).toBeUndefined();
+    expect(parsed.get('b.dark.png')?.classified).toEqual({
+      reason: 'light-background',
+      confidence: 0.93,
+    });
+    expect(serializeManifest({ variants: parsed })).toBe(text);
+    for (const classified of [
+      { reason: 'light-background' },
+      { reason: 3, confidence: 1 },
+      'yes',
+      null,
+    ])
+      expect(() =>
+        parseManifest(
+          JSON.stringify({
+            version: 1,
+            variants: { 'a.dark.png': { ...record('a.png'), classified } },
+          }),
+        ),
+      ).toThrow(/"classified"/);
+  });
+
   it('sorts by code unit, not by locale', () => {
     const m = new Map([
       ['b.dark.png', record('b.png')],

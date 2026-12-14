@@ -7,7 +7,7 @@ export type { BaseMapping } from './color/base.js';
 export { parseCssColor, parseOpaqueColor } from './color/css.js';
 export { classifyImage } from './classify/index.js';
 export { rasterizeSvg } from './svg/render.js';
-export type { ClassifiedImage } from './classify/index.js';
+export type { ClassifiedImage, ClassifyOptions } from './classify/index.js';
 export { decide, CONFIDENCE_THRESHOLD, THRESHOLDS } from './classify/decide.js';
 export { measure } from './classify/metrics.js';
 export { convertImage, MIME_TYPES } from './convert.js';

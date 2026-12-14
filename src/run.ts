@@ -20,6 +20,7 @@ import {
 } from './discover/resolve.js';
 import { globToRegExp, matchesAny } from './glob.js';
 import type { Decision, ImageMetrics, ReasonCode } from './types.js';
+import { contentHash } from './write/manifest.js';
 
 export interface RunOptions {
   /** Directory that relative path arguments and report paths refer to. */
@@ -38,6 +39,26 @@ export interface RunOptions {
    * author-made dark variants.
    */
   generated?: ReadonlyMap<string, string>;
+  /**
+   * Answers for an image from the generation record instead of classifying
+   * it: given the absolute path and the bytes of a source image, the decision
+   * its recorded variant was generated on, or null when the record does not
+   * settle it.
+   */
+  recorded?: (path: string, input: Buffer) => Promise<ClassifiedImage | null>;
+  /**
+   * When set, the dark variant of every image that is classified `convert` is
+   * put here (absolute source path to the variant and the bytes of the source
+   * it was made from), so that `--write` does not convert it again.
+   */
+  variants?: Map<string, ClassifiedVariant>;
+}
+
+export interface ClassifiedVariant {
+  data: Buffer;
+  format: string;
+  /** Content hash of the source bytes the variant was made from. */
+  sourceSha256: string;
 }
 
 export interface ReferenceReport {
@@ -181,12 +202,24 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
   const classify = (path: string) => {
     let pending = classified.get(path);
     if (!pending) {
-      pending = readFile(path).then(classifyImage, (): ClassifiedImage => ({
-        decision: 'skip',
-        reason: 'unsupported',
-        confidence: 1,
-        detail: 'unreadable',
-      }));
+      pending = readFile(path).then(
+        async (input): Promise<ClassifiedImage> => {
+          const known = await options.recorded?.(path, input);
+          if (known) return known;
+          const { variant, ...result } = await classifyImage(input, {
+            variant: options.variants !== undefined,
+          });
+          if (variant)
+            options.variants?.set(path, { ...variant, sourceSha256: contentHash(input) });
+          return result;
+        },
+        (): ClassifiedImage => ({
+          decision: 'skip',
+          reason: 'unsupported',
+          confidence: 1,
+          detail: 'unreadable',
+        }),
+      );
       classified.set(path, pending);
     }
     return pending;

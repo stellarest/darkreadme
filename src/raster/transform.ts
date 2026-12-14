@@ -159,7 +159,15 @@ async function encodePng(image: RgbaImage, keepAlpha: boolean): Promise<Buffer> 
   return candidates.reduce((best, c) => (c.length < best.length ? c : best));
 }
 
-async function encode(image: RgbaImage, info: RasterInfo, sourceBytes: number): Promise<Buffer> {
+/**
+ * Encode transformed pixels in the format of the source image. `sourceBytes`
+ * is the size of the source file (a JPEG variant is kept near it).
+ */
+export async function encodeRaster(
+  image: RgbaImage,
+  info: RasterInfo,
+  sourceBytes: number,
+): Promise<Buffer> {
   switch (info.format as RasterOutputFormat) {
     case 'png':
       return encodePng(image, info.hasAlpha);
@@ -217,7 +225,7 @@ export async function transformRaster(
       analyzeRegions(image, base, { shadows: options.shadows ?? true, lossy: isLossy(info) }),
     );
   }
-  const data = await encode(image, info, input.length);
+  const data = await encodeRaster(image, info, input.length);
   return {
     data,
     format: info.format as RasterOutputFormat,

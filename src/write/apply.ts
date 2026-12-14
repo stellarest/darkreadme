@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { DarkTransform } from '../color/transform.js';
 import { convertImage } from '../convert.js';
 import { posixRelative } from '../discover/resolve.js';
+import type { ClassifiedVariant } from '../run.js';
 import { writeFileAtomic } from './fs.js';
 import {
   contentHash,
@@ -28,6 +29,12 @@ export interface ApplyContext {
   toolVersion: string;
   /** Per repository root: the record (updated in place) and its text as read. */
   manifests: ReadonlyMap<string, { manifest: Manifest; text: string | null }>;
+  /**
+   * Variants the classification already made, by absolute source path. They
+   * were made with the default colors: pass them only when `transform` has
+   * those.
+   */
+  variants?: ReadonlyMap<string, ClassifiedVariant>;
 }
 
 export interface ApplyResult {
@@ -51,15 +58,22 @@ export async function applyPlan(plan: Plan, context: ApplyContext): Promise<Appl
     try {
       if (!state) throw new Error('no generation record for this repository');
       const input = await readFile(variant.source);
-      const out = await convertImage(input, context.transform);
+      const sourceSha256 = contentHash(input);
+      // The variant made for the contrast guard, unless the source changed since.
+      const made = context.variants?.get(variant.source);
+      const out =
+        made && made.sourceSha256 === sourceSha256
+          ? made
+          : await convertImage(input, context.transform);
       await writeFileAtomic(variant.root, variant.variant, out.data);
       state.manifest.variants.set(variant.key, {
         source: variant.sourceKey,
-        sourceSha256: contentHash(input),
+        sourceSha256,
         variantSha256: contentHash(out.data),
         settings: { ...plan.settings },
         tool: context.toolVersion,
         engine: out.format === 'svg' ? ENGINE_VERSIONS.svg : ENGINE_VERSIONS.raster,
+        classified: { ...variant.classified },
       });
       changedRoots.add(variant.root);
       result.generated.push(variant.variantPath);

@@ -89,7 +89,8 @@ Node.js 20 or newer. Everything runs from the repository root.
   `resolve.ts` (src to file, repository root, author-made dark variants).
 - `src/write/` — `--write`/`--check`: `manifest.ts` (the generation record
   `.darkreadme.json`, content hashes, `ENGINE_VERSIONS`: bump it when an
-  engine's output bytes change), `plan.ts` (what to generate and which bytes
+  engine's output bytes or its decisions change; a record of the current
+  engine version is trusted, so its image is not classified again), `plan.ts` (what to generate and which bytes
   to replace; shared by dry run, check and write), `rewrite.ts` (URLs,
   `<picture>` text, offset edits and the re-parse check), `apply.ts`
   (carrying out a plan), `fs.ts` (atomic writes inside the repository),

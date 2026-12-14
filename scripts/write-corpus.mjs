@@ -179,6 +179,8 @@ async function runOne(repo) {
     repo,
     exit: first.code,
     seconds: Math.round(first.seconds * 10) / 10,
+    secondSeconds: Math.round(second.seconds * 10) / 10,
+    checkSeconds: Math.round(check.seconds * 10) / 10,
     stderr: first.err.trim(),
     images: report?.totals?.images ?? 0,
     references: report?.references?.length ?? 0,
@@ -243,20 +245,26 @@ function summarize(results, corpusUntouched) {
   lines.push(
     `- 첫 실행 시간(분류 + 변환 + 쓰기): 중앙값 ${median(results.map((r) => r.seconds))}초, 최대 ${Math.max(...results.map((r) => r.seconds))}초 (${results.reduce((a, r) => (r.seconds > a.seconds ? r : a)).repo})`,
   );
+  if (results.every((r) => r.secondSeconds !== undefined)) {
+    const slowest = results.reduce((a, r) => (r.seconds > a.seconds ? r : a));
+    lines.push(
+      `- 두 번째 \`--write\` 시간: 중앙값 ${median(results.map((r) => r.secondSeconds))}초, ${slowest.repo} ${slowest.secondSeconds}초. \`--check\` 시간: 중앙값 ${median(results.map((r) => r.checkSeconds))}초, ${slowest.repo} ${slowest.checkSeconds}초`,
+    );
+  }
   lines.push('');
   lines.push('## 저장소별');
   lines.push('');
   lines.push(
-    '| 저장소 | 참조 | 고쳐 씀 | 변형 생성 | 채택 | 건너뜀(이유별) | 2회차 무변경 | check | 렌더링 | 시간(초) |',
+    '| 저장소 | 참조 | 고쳐 씀 | 변형 생성 | 채택 | 건너뜀(이유별) | 2회차 무변경 | check | 렌더링 | 시간(초) | 2회차(초) | check(초) |',
   );
-  lines.push('|---|---|---|---|---|---|---|---|---|---|');
+  lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of results) {
     const skips = Object.entries(r.skipped)
       .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
       .map(([k, v]) => `${k} ${v}`)
       .join(', ');
     lines.push(
-      `| ${md(r.repo)} | ${r.references} | ${r.rewritten} | ${r.generated} | ${r.adopted} | ${md(skips || '-')} | ${r.secondRunUnchanged && r.secondRunWrote === 0 ? '예' : '**아니오**'} | ${r.checkExit} | ${r.render.ok ? '통과' : '**실패**'} | ${r.seconds} |`,
+      `| ${md(r.repo)} | ${r.references} | ${r.rewritten} | ${r.generated} | ${r.adopted} | ${md(skips || '-')} | ${r.secondRunUnchanged && r.secondRunWrote === 0 ? '예' : '**아니오**'} | ${r.checkExit} | ${r.render.ok ? '통과' : '**실패**'} | ${r.seconds} | ${r.secondSeconds ?? '-'} | ${r.checkSeconds ?? '-'} |`,
     );
   }
   lines.push('');

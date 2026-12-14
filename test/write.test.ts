@@ -17,9 +17,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
+import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
+import { convertImage } from '../src/convert.js';
 import { findImageReferences } from '../src/discover/markdown.js';
 import { resolveSource } from '../src/discover/resolve.js';
 import { OutsideRepositoryError, resolveWriteTarget, writeFileAtomic } from '../src/write/fs.js';
+import { execute } from '../src/write/index.js';
 import { MANIFEST_FILE, parseManifest } from '../src/write/manifest.js';
 import { FIXTURES } from './helpers.js';
 
@@ -526,6 +529,131 @@ describe('--check, --no-rewrite and the dry run', () => {
     expect(manifestOf(repo).size).toBe(3);
     expect((await cli(repo, '--check')).code).toBe(1); // references are not rewritten
     expect((await cli(repo, '--check', '--no-rewrite')).code).toBe(0);
+  });
+});
+
+describe('no image is converted twice', () => {
+  const FLOW = { 'README.md': '![Flow](docs/flow.png)\n', 'docs/flow.png': '@flowchart-white.png' };
+  const UNCHANGED = 'unchanged since its dark variant was generated';
+  const run = (repo: string, mode: 'dry-run' | 'check' | 'write', include: string[] = []) =>
+    execute({
+      cwd: repo,
+      paths: [],
+      include,
+      exclude: [],
+      mode,
+      rewrite: true,
+      refresh: false,
+      colors: { bg: DEFAULT_BG, fg: DEFAULT_FG },
+      toolVersion: '0.0.0-test',
+    });
+
+  it('--write takes the variant the classification made: the same bytes as a conversion', async () => {
+    const repo = makeRepo({
+      ...FLOW,
+      'd.svg': '@svg-attributes.svg',
+      'README.md': '![Flow](docs/flow.png) ![d](d.svg)\n',
+    });
+    const first = await run(repo, 'write');
+    expect(first.result?.generated).toEqual(['docs/flow.dark.png', 'd.dark.svg']);
+    for (const [source, variant] of [
+      ['docs/flow.png', 'docs/flow.dark.png'],
+      ['d.svg', 'd.dark.svg'],
+    ] as const) {
+      const converted = await convertImage(readFileSync(join(repo, source)), createDarkTransform());
+      expect(readFileSync(join(repo, variant)).equals(converted.data)).toBe(true);
+    }
+    // The decision is recorded with the variant.
+    const record = manifestOf(repo).get('docs/flow.dark.png');
+    expect(record?.classified?.reason).toBe('light-background');
+    expect(record?.classified?.confidence).toBe(first.report.images[0]?.confidence);
+    expect(manifestOf(repo).get('d.dark.svg')?.classified?.reason).toBe('light-background');
+  });
+
+  it('an image whose source and variant match the record is not classified again', async () => {
+    const repo = makeRepo(FLOW);
+    const first = await run(repo, 'write');
+    const image = first.report.images[0]!;
+    expect(image.metrics).toBeDefined();
+    expect(image.detail).not.toBe(UNCHANGED);
+    for (const mode of ['dry-run', 'check', 'write'] as const) {
+      const before = snapshot(repo);
+      const again = await run(repo, mode);
+      const known = again.report.images[0]!;
+      // The same answer, read from the record: no pixel was measured.
+      expect([known.decision, known.reason, known.confidence]).toEqual([
+        'convert',
+        image.reason,
+        image.confidence,
+      ]);
+      expect([known.kind, known.format]).toEqual(['raster', 'png']);
+      expect(known.detail).toBe(UNCHANGED);
+      expect(known.metrics).toBeUndefined();
+      expect(again.pending).toEqual([]);
+      expect(snapshot(repo)).toEqual(before);
+    }
+  });
+
+  it('classifies again when the source, the variant or the engine is not the recorded one', async () => {
+    const repo = makeRepo({ ...FLOW, 'docs/other.png': '@lines-blue.png' });
+    await run(repo, 'write');
+    const manifestPath = join(repo, MANIFEST_FILE);
+    const recorded = readFileSync(manifestPath, 'utf8');
+    const variant = readFileSync(join(repo, 'docs/flow.dark.png'));
+    const fresh = async () => (await run(repo, 'dry-run')).report.images[0]!;
+    expect((await fresh()).detail).toBe(UNCHANGED);
+
+    // Another engine version.
+    writeFileSync(manifestPath, recorded.replace(/raster-selective-\d+/, 'raster-selective-0'));
+    expect((await fresh()).metrics).toBeDefined();
+    writeFileSync(manifestPath, recorded);
+
+    // A record without the decision (written by an earlier version).
+    writeFileSync(manifestPath, recorded.replace(/,\s*"classified": \{[^}]*\}/, ''));
+    expect(readFileSync(manifestPath, 'utf8')).not.toContain('classified');
+    expect((await fresh()).metrics).toBeDefined();
+    expect((await run(repo, 'check')).pending).toEqual([]);
+    writeFileSync(manifestPath, recorded);
+
+    // The variant was edited by hand.
+    writeFileSync(join(repo, 'docs/flow.dark.png'), readFileSync(join(repo, 'docs/other.png')));
+    expect((await fresh()).metrics).toBeDefined();
+    writeFileSync(join(repo, 'docs/flow.dark.png'), variant);
+    expect((await fresh()).detail).toBe(UNCHANGED);
+
+    // The source changed.
+    copyFileSync(join(repo, 'docs/other.png'), join(repo, 'docs/flow.png'));
+    const changed = await run(repo, 'check');
+    expect(changed.report.images[0]!.metrics).toBeDefined();
+    expect(changed.pending).toEqual([
+      'docs/flow.dark.png: dark variant is stale: the source image changed',
+    ]);
+  });
+
+  it("does not take a forced conversion for the classifier's own answer", async () => {
+    const repo = makeRepo({
+      'README.md': '![Photo](docs/photo.jpg)\n',
+      'docs/photo.jpg': '@photo.jpg',
+    });
+    const forced = await run(repo, 'write', ['docs/photo.jpg']);
+    expect(forced.result?.generated).toEqual(['docs/photo.dark.jpg']);
+    expect(manifestOf(repo).get('docs/photo.dark.jpg')?.classified?.reason).toBe('forced');
+    const plain = await run(repo, 'dry-run');
+    expect([plain.report.images[0]!.decision, plain.report.images[0]!.reason]).toEqual([
+      'skip',
+      'photo',
+    ]);
+  });
+
+  it('with other colors the variant is converted with those colors', async () => {
+    const repo = makeRepo(FLOW);
+    const { code } = await cli(repo, '--write', '--bg', '#000000');
+    expect(code).toBe(0);
+    const converted = await convertImage(
+      readFileSync(join(repo, 'docs/flow.png')),
+      createDarkTransform({ bg: [0, 0, 0] }),
+    );
+    expect(readFileSync(join(repo, 'docs/flow.dark.png')).equals(converted.data)).toBe(true);
   });
 });
 

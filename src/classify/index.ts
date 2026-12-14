@@ -10,7 +10,11 @@ import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { isLossy, probeRaster } from '../raster/probe.js';
 import { distanceTo } from '../raster/morph.js';
 import { analyzeRegions, type RegionPlan } from '../raster/regions.js';
-import { RASTER_OUTPUT_FORMATS, transformPixelsSelective } from '../raster/transform.js';
+import {
+  encodeRaster,
+  RASTER_OUTPUT_FORMATS,
+  transformPixelsSelective,
+} from '../raster/transform.js';
 import { convertSvg } from '../svg/selective.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg } from '../svg/transform.js';
@@ -28,6 +32,18 @@ export interface ClassifiedImage extends Classification {
   kind?: ImageKind;
   /** Raster container format, or `svg`. */
   format?: string;
+  /**
+   * The dark variant, when it was asked for (ClassifyOptions.variant) and the
+   * decision is `convert`: the bytes `convertImage` gives with the default
+   * colors. The contrast guard needs the variant anyway, so `--write` takes it
+   * from here instead of converting the image a second time.
+   */
+  variant?: { data: Buffer; format: string };
+}
+
+export interface ClassifyOptions {
+  /** Return the encoded dark variant of an image that converts. */
+  variant?: boolean;
 }
 
 /** The light page an image was made for. */
@@ -63,7 +79,7 @@ const unsupported = (detail: string, extra: Partial<ClassifiedImage> = {}): Clas
   ...extra,
 });
 
-async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
+async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<ClassifiedImage> {
   const base = { kind: 'svg' as const, format: 'svg' };
   const text = input.toString('utf8');
   let conversion;
@@ -110,7 +126,13 @@ async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
       return null;
     }
   });
-  return { ...result, ...base };
+  return {
+    ...result,
+    ...base,
+    ...(options.variant && result.decision === 'convert'
+      ? { variant: { data: Buffer.from(conversion.svg, 'utf8'), format: 'svg' } }
+      : {}),
+  };
 }
 
 /** The kept regions of a plan and the pixels right next to them. */
@@ -123,15 +145,18 @@ function keptNeighborhood(plan: RegionPlan): Uint8Array {
 }
 
 /** Classify the bytes of an image file. Never throws for bad input. */
-export async function classifyImage(input: Buffer): Promise<ClassifiedImage> {
-  if (looksLikeSvg(input.subarray(0, 4096).toString('utf8'))) return classifySvg(input);
+export async function classifyImage(
+  input: Buffer,
+  options: ClassifyOptions = {},
+): Promise<ClassifiedImage> {
+  if (looksLikeSvg(input.subarray(0, 4096).toString('utf8'))) return classifySvg(input, options);
   let info;
   try {
     info = await probeRaster(input);
   } catch {
     return unsupported('unreadable');
   }
-  if (info.format === 'svg') return classifySvg(input);
+  if (info.format === 'svg') return classifySvg(input, options);
   const base = { kind: 'raster' as const, format: info.format };
   if (info.animated) return unsupported('animated', base);
   if (!(RASTER_OUTPUT_FORMATS as readonly string[]).includes(info.format)) {
@@ -149,10 +174,16 @@ export async function classifyImage(input: Buffer): Promise<ClassifiedImage> {
   // would be kept and whether every picture separates cleanly.
   const mapping = createBaseMapping();
   const plan = analyzeRegions(image, mapping, { lossy: isLossy(info) });
+  let after: RgbaImage | null = null;
   const result = await decideGuarded(measure(image, plan), image, async () => {
-    const after = { ...image, data: Buffer.from(image.data) };
+    after = { ...image, data: Buffer.from(image.data) };
     transformPixelsSelective(after, mapping, plan);
     return { image: after, ignore: plannedPixels(plan) };
   });
-  return { ...result, ...base };
+  if (!options.variant || result.decision !== 'convert' || !after) return { ...result, ...base };
+  return {
+    ...result,
+    ...base,
+    variant: { data: await encodeRaster(after, info, input.length), format: info.format },
+  };
 }

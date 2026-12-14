@@ -16,8 +16,11 @@ export const MANIFEST_FORMAT = 1;
 
 /**
  * Version of each conversion engine. Bump it whenever an engine change alters
- * the output bytes. A different engine version alone does not make a variant
- * stale; `--refresh` regenerates such variants.
+ * the output bytes or may change the decision for an image. A different
+ * engine version alone does not make a variant stale; `--refresh` regenerates
+ * such variants. A record of the current engine version is trusted for the
+ * decision as well: an image whose source and variant still match it is not
+ * classified again.
  */
 export const ENGINE_VERSIONS = { raster: 'raster-selective-3', svg: 'svg-selective-1' } as const;
 
@@ -39,6 +42,11 @@ export interface VariantRecord {
   tool: string;
   /** Engine version, see ENGINE_VERSIONS. */
   engine: string;
+  /**
+   * The decision the variant was generated on: the reason code of `convert`
+   * and its confidence. Absent in records written before it was recorded.
+   */
+  classified?: { reason: string; confidence: number };
 }
 
 export interface Manifest {
@@ -100,6 +108,18 @@ function parseRecord(key: string, value: unknown): VariantRecord {
   };
   if (!HEX64.test(record.sourceSha256) || !HEX64.test(record.variantSha256))
     fail('hashes must be 64 lowercase hex digits');
+  if (v.classified !== undefined) {
+    const c = v.classified as Record<string, unknown> | null;
+    if (
+      typeof c !== 'object' ||
+      c === null ||
+      typeof c.reason !== 'string' ||
+      typeof c.confidence !== 'number' ||
+      !(c.confidence >= 0 && c.confidence <= 1)
+    )
+      fail('"classified" must hold "reason" and a "confidence" between 0 and 1');
+    record.classified = { reason: c!.reason as string, confidence: c!.confidence as number };
+  }
   return record;
 }
 
@@ -156,6 +176,9 @@ export function serializeManifest(manifest: Manifest): string {
       settings: { bg: r.settings.bg, fg: r.settings.fg },
       tool: r.tool,
       engine: r.engine,
+      ...(r.classified
+        ? { classified: { reason: r.classified.reason, confidence: r.classified.confidence } }
+        : {}),
     };
   }
   return JSON.stringify({ version: MANIFEST_FORMAT, variants }, null, 2) + '\n';

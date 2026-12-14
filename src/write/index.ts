@@ -3,17 +3,30 @@
  * three build the same plan; only `--write` carries it out.
  */
 
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { createDarkTransform, type Rgb8 } from '../color/transform.js';
+import type { ClassifiedImage } from '../classify/index.js';
+import { createDarkTransform, DEFAULT_BG, DEFAULT_FG, type Rgb8 } from '../color/transform.js';
+import { probeRaster } from '../raster/probe.js';
 import {
   collectMarkdownFiles,
   repositoryRootOf,
   run,
+  type ClassifiedVariant,
   type Report,
   type RunOptions,
 } from '../run.js';
+import { looksLikeSvg } from '../svg/transform.js';
+import type { ReasonCode } from '../types.js';
 import { applyPlan, type ApplyResult } from './apply.js';
-import { readManifest, type Manifest, type VariantSettings } from './manifest.js';
+import {
+  contentHash,
+  ENGINE_VERSIONS,
+  readManifest,
+  type Manifest,
+  type VariantRecord,
+  type VariantSettings,
+} from './manifest.js';
 import { buildPlan, pendingChanges, type Plan } from './plan.js';
 
 export type Mode = 'dry-run' | 'check' | 'write';
@@ -44,6 +57,46 @@ export function settingsOf(colors: { bg: Rgb8; fg: Rgb8 }): VariantSettings {
   return { bg: hex(colors.bg), fg: hex(colors.fg) };
 }
 
+/** The reasons the classifier itself gives for `convert`. */
+const CLASSIFIER_REASONS: ReadonlySet<string> = new Set([
+  'light-background',
+  'dark-on-transparent',
+]);
+
+/**
+ * The answer of the generation record for a source image, if it settles the
+ * decision: the variant was generated on the classifier's own `convert`, by
+ * the engine of this version, from exactly these source bytes, and it is
+ * still on disk as it was written. Such an image would be classified
+ * `convert` again; reading the record instead saves the analysis.
+ */
+async function recordedDecision(
+  input: Buffer,
+  variantPath: string,
+  record: VariantRecord,
+): Promise<ClassifiedImage | null> {
+  const classified = record.classified;
+  if (!classified || !CLASSIFIER_REASONS.has(classified.reason)) return null;
+  if (record.sourceSha256 !== contentHash(input)) return null;
+  const svg = looksLikeSvg(input.subarray(0, 4096).toString('utf8'));
+  if (record.engine !== (svg ? ENGINE_VERSIONS.svg : ENGINE_VERSIONS.raster)) return null;
+  let format = 'svg';
+  try {
+    if (contentHash(await readFile(variantPath)) !== record.variantSha256) return null;
+    if (!svg) format = (await probeRaster(input)).format;
+  } catch {
+    return null;
+  }
+  return {
+    decision: 'convert',
+    reason: classified.reason as ReasonCode,
+    confidence: classified.confidence,
+    detail: 'unchanged since its dark variant was generated',
+    kind: svg ? 'svg' : 'raster',
+    format,
+  };
+}
+
 export async function execute(options: ExecuteOptions): Promise<Execution> {
   const cwd = resolve(options.cwd);
   const { files } = collectMarkdownFiles(cwd, options.paths);
@@ -53,15 +106,31 @@ export async function execute(options: ExecuteOptions): Promise<Execution> {
     if (!manifests.has(root)) manifests.set(root, readManifest(root));
   }
   const generated = new Map<string, string>();
+  const bySource = new Map<string, { variant: string; record: VariantRecord }>();
   for (const [root, { manifest }] of manifests) {
-    for (const [key, record] of manifest.variants)
-      generated.set(
-        join(root, ...key.split('/')).normalize('NFC'),
-        join(root, ...record.source.split('/')).normalize('NFC'),
-      );
+    for (const [key, record] of manifest.variants) {
+      const variant = join(root, ...key.split('/')).normalize('NFC');
+      const source = join(root, ...record.source.split('/')).normalize('NFC');
+      generated.set(variant, source);
+      bySource.set(source, { variant, record });
+    }
   }
 
-  const report = await run({ ...options, generated });
+  // The classification makes the variant with the default colors.
+  const defaultColors =
+    options.colors.bg.join() === DEFAULT_BG.join() &&
+    options.colors.fg.join() === DEFAULT_FG.join();
+  const variants =
+    options.mode === 'write' && defaultColors ? new Map<string, ClassifiedVariant>() : undefined;
+  const report = await run({
+    ...options,
+    generated,
+    recorded: async (path, input) => {
+      const known = bySource.get(path.normalize('NFC'));
+      return known ? recordedDecision(input, known.variant, known.record) : null;
+    },
+    ...(variants ? { variants } : {}),
+  });
   const settings = settingsOf(options.colors);
   const plan = buildPlan(report, {
     cwd,
@@ -79,6 +148,7 @@ export async function execute(options: ExecuteOptions): Promise<Execution> {
           transform: createDarkTransform(options.colors),
           toolVersion: options.toolVersion,
           manifests,
+          ...(variants ? { variants } : {}),
         })
       : null;
   return { report, plan, pending, result };

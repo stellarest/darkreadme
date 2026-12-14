@@ -71,6 +71,8 @@ export interface VariantPlan {
   generate: boolean;
   /** The current record, if any. */
   record?: VariantRecord;
+  /** The decision the variant is generated on: reason code and confidence. */
+  classified: { reason: string; confidence: number };
 }
 
 export interface PlannedEdit extends Edit {
@@ -167,6 +169,7 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
       status,
       generate: GENERATE.has(status),
       ...(record ? { record } : {}),
+      classified: { reason: image.reason, confidence: image.confidence },
     };
     variants.set(source, plan);
     referenced.add(`${root}\0${key}`);
