@@ -100,7 +100,13 @@ export function decide(m: ImageMetrics): Classification {
   const r = m.regions;
   const looseTiles = r ? r.photoTilesOutside : m.photoTiles;
   const looseShare = m.tiles > 0 ? looseTiles / m.tiles : 0;
-  const loose = looseTiles >= THRESHOLDS.mixedTiles && looseShare >= THRESHOLDS.mixedShare;
+  // Once the engine has found pictures, a single photographic tile it did
+  // not keep means that a picture was missed or cut: some photos of the image
+  // would stay and others be inverted. A partly converted photo is never
+  // acceptable, so that is enough to skip.
+  const missed = r !== undefined && r.pictures > 0 && r.photoTilesOutside >= 1;
+  const loose =
+    missed || (looseTiles >= THRESHOLDS.mixedTiles && looseShare >= THRESHOLDS.mixedShare);
   const unclean = r !== undefined && r.uncleanPictureShare >= THRESHOLDS.uncleanPicture;
   const pictureShare = Math.max(m.photoTileShare, r ? r.keptPictureShare : 0);
   // A figure: pictures on paper with captions. Everything else that is mostly

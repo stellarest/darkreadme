@@ -1,28 +1,42 @@
 // Builds the review evidence for a round: contact sheets, results.json and
 // summary.md under notes/review/<round>/ (git-ignored).
 //
-// Usage: npm run review [-- round-1]
+// Usage: npm run review [-- <round> [<previous round>]]   (default: round-2a round-1)
 //
 // Each sheet row is one image. Columns, left to right:
 //   1. original on a white page (#ffffff)
 //   2. original on the dark page (#0d1117): what GitHub dark-mode users see today
 //   3. the dark variant on the dark page, or "SKIP" when the classifier skips
-//   4. skipped images: the conversion forced anyway, to judge the skip;
-//      converted images: the same conversion with the vivid-color strategy
-//      turned off (plain lightness inversion), to judge the strategy
+//   4. skipped images: the conversion forced anyway ("FORCED"), to judge the
+//      skip; converted images: the result of the v1 engine ("v1"), to judge
+//      the selective engine against it
 //
-// Nothing here is curated: fixtures are all shown, corpus images are sampled
-// evenly across verdicts in a fixed order.
+// Zoom sheets (zoom-NN.png) show boundary-critical cases at 400%: the
+// original next to the v2 result. The window of each case is not picked by
+// hand: it is the one with the most kept-region outline and shadow pixels.
+//
+// Nothing here is curated: fixtures are all shown, corpus images are all
+// shown while they fit (otherwise sampled evenly across verdicts in a fixed
+// order), and results are never retouched.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { classifyImage, convertImage, createDarkTransform, run } from '../dist/index.js';
+import {
+  analyzeRegions,
+  classifyImage,
+  convertImage,
+  createBaseMapping,
+  createDarkTransform,
+  decodeRgba,
+  run,
+} from '../dist/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ROUND = process.argv[2] ?? 'round-1';
+const ROUND = process.argv[2] ?? 'round-2a';
+const PREVIOUS = process.argv[3] ?? 'round-1';
 const OUT = join(ROOT, 'notes', 'review', ROUND);
 
 const WHITE = '#ffffff';
@@ -34,12 +48,43 @@ const LABEL_HEIGHT = 46;
 const CELL_HEIGHT = 230;
 const HEADER_HEIGHT = 56;
 const ROWS_PER_SHEET = 8;
-const MAX_CORPUS_SHEETS = 15;
+const MAX_CORPUS_SHEETS = 24;
 const MAX_SHEET_BYTES = 4 * 1024 * 1024;
 const CELL_WIDTH = Math.floor((SHEET_WIDTH - 2 * MARGIN - 3 * GAP) / 4);
 
 const transform = createDarkTransform();
-const plainTransform = createDarkTransform({ vivid: false });
+
+// Zoom cases: images where the boundary of a kept region, or a shadow,
+// decides whether the result is acceptable. The list follows the checklist of
+// the round; the window inside each image is chosen by `zoomWindow`.
+const ZOOM_SCALE = 4;
+const ZOOM_WIDTH = 232;
+const ZOOM_HEIGHT = 132;
+const ZOOMS_PER_SHEET = 3;
+const ZOOM_CASES = [
+  'corpus/tikv__tikv/images/tikv-logo.png',
+  'corpus/donnemartin__system-design-primer/images/jj3A5N8.png',
+  'corpus/donnemartin__system-design-primer/images/OfVllex.png',
+  'corpus/donnemartin__system-design-primer/images/4edXG0T.png',
+  'corpus/donnemartin__system-design-primer/images/MzExP06.png',
+  'corpus/donnemartin__system-design-primer/images/IOyLj4i.jpg',
+  'corpus/donnemartin__system-design-primer/images/JdAsdvG.jpg',
+  'corpus/openai__CLIP/CLIP.png',
+  'corpus/karpathy__minGPT/mingpt.jpg',
+  'corpus/traefik__traefik/docs/content/assets/img/traefik-architecture.png',
+  'corpus/dapr__dapr/img/overview.png',
+  'corpus/donnemartin__system-design-primer/images/yB5SYwm.png',
+  'corpus/donnemartin__system-design-primer/images/krAHLGg.png',
+  'corpus/donnemartin__system-design-primer/images/C9ioGtn.png',
+  'corpus/donnemartin__system-design-primer/images/54GYsSx.png',
+  'corpus/lllyasviel__ControlNet/github_page/p21.png',
+  'corpus/google-research__vision_transformer/vit_figure.png',
+  'corpus/facebookresearch__detr/.github/DETR.png',
+  'fixtures/diagram-highlight.png',
+  'fixtures/screenshot-shadow.png',
+  'fixtures/diagram-clipart.png',
+  'fixtures/diagram-boxes-transparent.png',
+];
 
 const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const textSvg = (
@@ -114,9 +159,9 @@ async function cell(image, background, note = null, noteColor = '#8b949e') {
 async function rowCells(entry) {
   const bytes = entry.bytes;
   const cells = [await cell(bytes, WHITE), await cell(bytes, DARK)];
-  const tryConvert = async (t) => {
+  const tryConvert = async (t, options = {}) => {
     try {
-      return (await convertImage(bytes, t)).data;
+      return (await convertImage(bytes, t, options)).data;
     } catch (error) {
       return String(error.message ?? error);
     }
@@ -128,11 +173,11 @@ async function rowCells(entry) {
         ? await cell(null, DARK, `FAILED: ${variant.slice(0, 40)}`, '#ff7b72')
         : await cell(variant, DARK),
     );
-    const plain = await tryConvert(plainTransform);
+    const v1 = await tryConvert(transform, { engine: 'uniform' });
     cells.push(
-      typeof plain === 'string'
+      typeof v1 === 'string'
         ? await cell(null, DARK, 'n/a')
-        : await cell(plain, DARK, 'vivid strategy off'),
+        : await cell(v1, DARK, /\.svg$/i.test(entry.label) ? 'v1 (SVG: same engine)' : 'v1'),
     );
   } else {
     cells.push(await cell(null, DARK, 'SKIP'));
@@ -179,7 +224,7 @@ async function writeSheets(prefix, title, entries) {
             weight: 700,
           },
           {
-            text: 'columns: 1 original on white | 2 original on dark | 3 dark variant, or SKIP | 4 skipped: forced conversion; converted: vivid strategy off',
+            text: 'columns: 1 original on white | 2 original on dark | 3 v2 dark variant, or SKIP | 4 skipped: v2 forced (FORCED); converted: v1 engine (v1)',
             y: 46,
             size: 15,
             fill: '#59636e',
@@ -231,6 +276,174 @@ async function writeSheets(prefix, title, entries) {
     console.log(`${name}  ${rows.length} rows  ${(png.length / 1024).toFixed(0)} kB`);
   }
   return sheets;
+}
+
+/**
+ * The window of the image with the most to judge: outline pixels of kept
+ * regions count most, then shadow pixels; an image with neither gets the
+ * window with the most ink edges.
+ */
+function zoomWindow(image, plan) {
+  const { width, height, data } = image;
+  const w = Math.min(ZOOM_WIDTH, width);
+  const h = Math.min(ZOOM_HEIGHT, height);
+  const overridden = new Uint8Array(width * height);
+  for (let k = 0; k < plan.overrides; k++) overridden[plan.overrideIndex[k]] = 1;
+  const sum = new Float64Array((width + 1) * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      let score = 0;
+      if (x + 1 < width && plan.keep[i] !== plan.keep[i + 1]) score += 8;
+      if (y + 1 < height && plan.keep[i] !== plan.keep[i + width]) score += 8;
+      if (overridden[i]) score += 2;
+      if (x + 1 < width && Math.abs(data[i * 4 + 1] - data[i * 4 + 5]) > 48) score += 0.05;
+      row += score;
+      sum[(y + 1) * (width + 1) + x + 1] = sum[y * (width + 1) + x + 1] + row;
+    }
+  }
+  let best = { x: 0, y: 0, score: -1 };
+  for (let y = 0; y + h <= height; y += 4) {
+    for (let x = 0; x + w <= width; x += 4) {
+      const score =
+        sum[(y + h) * (width + 1) + x + w] -
+        sum[y * (width + 1) + x + w] -
+        sum[(y + h) * (width + 1) + x] +
+        sum[y * (width + 1) + x];
+      if (score > best.score) best = { x, y, score };
+    }
+  }
+  return { left: best.x, top: best.y, width: w, height: h };
+}
+
+async function writeZooms(entries) {
+  const byLabel = new Map(entries.map((e) => [e.label, e]));
+  const base = createBaseMapping();
+  const panels = [];
+  for (const label of ZOOM_CASES) {
+    const entry = byLabel.get(label);
+    if (!entry || /\.svg$/i.test(entry.label)) {
+      console.log(`zoom: ${label} is not available`);
+      continue;
+    }
+    let image;
+    let variant;
+    try {
+      image = await decodeRgba(entry.bytes);
+      variant = (await convertImage(entry.bytes, transform)).data;
+    } catch (error) {
+      console.log(`zoom: ${label}: ${String(error.message ?? error)}`);
+      continue;
+    }
+    const window = zoomWindow(image, analyzeRegions(image, base));
+    const crop = (bytes, background) =>
+      sharp(bytes)
+        .rotate()
+        .ensureAlpha()
+        .extract(window)
+        .resize(window.width * ZOOM_SCALE, window.height * ZOOM_SCALE, { kernel: 'nearest' })
+        .flatten({ background })
+        .png()
+        .toBuffer();
+    panels.push({
+      label,
+      entry,
+      window,
+      original: await crop(entry.bytes, WHITE),
+      result: await crop(variant, DARK),
+    });
+  }
+  const panelWidth = ZOOM_WIDTH * ZOOM_SCALE;
+  const panelHeight = ZOOM_HEIGHT * ZOOM_SCALE;
+  const sheetWidth = 2 * MARGIN + 2 * panelWidth + GAP;
+  const rowHeight = LABEL_HEIGHT + panelHeight + GAP;
+  const sheets = [];
+  for (let start = 0, index = 1; start < panels.length; start += ZOOMS_PER_SHEET, index++) {
+    const rows = panels.slice(start, start + ZOOMS_PER_SHEET);
+    const height = HEADER_HEIGHT + rows.length * rowHeight + MARGIN;
+    const layers = [
+      {
+        input: textSvg(sheetWidth - 2 * MARGIN, HEADER_HEIGHT, [
+          {
+            text: `zoom at ${ZOOM_SCALE * 100}%  ${index}/${Math.ceil(panels.length / ZOOMS_PER_SHEET)}`,
+            y: 22,
+            size: 20,
+            weight: 700,
+          },
+          {
+            text: 'left: original on white | right: v2 result on dark (forced when the verdict is SKIP). Window: most kept-region outline and shadow pixels.',
+            y: 46,
+            size: 15,
+            fill: '#59636e',
+          },
+        ]),
+        left: MARGIN,
+        top: 0,
+      },
+    ];
+    rows.forEach((panel, r) => {
+      const top = HEADER_HEIGHT + r * rowHeight;
+      const { entry, window } = panel;
+      layers.push({
+        input: textSvg(sheetWidth - 2 * MARGIN, LABEL_HEIGHT, [
+          { text: panel.label, y: 18, size: 16, weight: 700 },
+          {
+            text: `${entry.decision.toUpperCase()}  ${entry.reason}  ${entry.confidence.toFixed(2)}   window x ${window.left} y ${window.top} ${window.width}x${window.height}`,
+            y: 39,
+            size: 16,
+            fill: entry.decision === 'convert' ? '#1a7f37' : '#9a6700',
+          },
+        ]),
+        left: MARGIN,
+        top,
+      });
+      layers.push({ input: panel.original, left: MARGIN, top: top + LABEL_HEIGHT });
+      layers.push({
+        input: panel.result,
+        left: MARGIN + panelWidth + GAP,
+        top: top + LABEL_HEIGHT,
+      });
+    });
+    const raw = await sharp({
+      create: { width: sheetWidth, height, channels: 3, background: '#f6f8fa' },
+    })
+      .composite(layers)
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const name = `zoom-${String(index).padStart(2, '0')}.png`;
+    const png = await encodeSheet(raw.data, raw.info.width, raw.info.height);
+    await writeFile(join(OUT, name), png);
+    sheets.push({
+      name,
+      rows: rows.map((panel) => ({ label: panel.label, window: panel.window })),
+      bytes: png.length,
+    });
+    console.log(`${name}  ${rows.length} cases  ${(png.length / 1024).toFixed(0)} kB`);
+  }
+  return sheets;
+}
+
+/** Images whose verdict differs from the one the previous round recorded. */
+function verdictChanges(entries) {
+  const file = join(ROOT, 'notes', 'review', PREVIOUS, 'results.json');
+  if (!existsSync(file)) return null;
+  const before = new Map(
+    JSON.parse(readFileSync(file, 'utf8')).images.map((image) => [image.label, image]),
+  );
+  const changed = [];
+  let added = 0;
+  for (const entry of entries) {
+    const old = before.get(entry.label);
+    if (!old) {
+      added++;
+      continue;
+    }
+    if (old.decision !== entry.decision || old.reason !== entry.reason)
+      changed.push({ entry, old });
+  }
+  return { changed, added };
 }
 
 function strip(entry) {
@@ -343,7 +556,7 @@ async function main() {
   // Sheets and results are regenerated; hand-written observations.md is kept.
   await mkdir(OUT, { recursive: true });
   for (const name of readdirSync(OUT))
-    if (/^(fixtures|corpus)-\d+\.png$/.test(name)) await rm(join(OUT, name));
+    if (/^(fixtures|corpus|zoom)-\d+\.png$/.test(name)) await rm(join(OUT, name));
 
   const fixtures = await fixtureEntries();
   const corpus = await corpusEntries();
@@ -355,6 +568,9 @@ async function main() {
     `corpus (real READMEs; ${shown.length} of ${corpus.local.length} local images${shown.length < corpus.local.length ? ', sampled evenly across verdicts' : ''})`,
     shown,
   );
+
+  const zoomSheets = await writeZooms([...fixtures, ...corpus.local]);
+  const changes = verdictChanges([...fixtures, ...corpus.local]);
 
   const sheetOf = new Map();
   for (const sheet of [...fixtureSheets, ...corpusSheets])
@@ -368,7 +584,8 @@ async function main() {
     JSON.stringify(
       {
         round: ROUND,
-        settings: { bg: DARK, fg: '#f0f6fc' },
+        settings: { bg: DARK, fg: '#f0f6fc', engine: 'selective' },
+        zooms: zoomSheets,
         counts: {
           fixtures: fixtures.length,
           corpusLocal: corpus.local.length,
@@ -396,7 +613,15 @@ async function main() {
     '',
     '## 시트 읽는 법',
     '',
-    '열은 왼쪽부터 (1) 원본/흰 배경 (2) 원본/다크 배경 (3) 변환 결과, skip이면 "SKIP" (4) skip된 이미지는 강제 변환 결과("FORCED"), 변환된 이미지는 선명한 색 전략을 끈 결과("vivid strategy off").',
+    '열은 왼쪽부터 (1) 원본/흰 배경 (2) 원본/다크 배경 (3) v2 변환 결과, skip이면 "SKIP" (4) skip된 이미지는 v2 강제 변환 결과("FORCED"), 변환된 이미지는 v1 엔진 결과("v1"). SVG는 v1 엔진 그대로다.',
+    '',
+    `확대 시트(\`zoom-NN.png\`, ${zoomSheets.reduce((n, sheet) => n + sheet.rows.length, 0)}건)는 400% 확대로 원본(흰 배경)과 v2 결과(다크 배경)를 나란히 둔다. 창 위치는 손으로 고르지 않고, 유지 영역의 윤곽과 그림자 픽셀이 가장 많은 곳을 스크립트가 고른다.`,
+    '',
+    ...zoomSheets.flatMap((sheet) =>
+      sheet.rows.map(
+        (row) => `- ${sheet.name}: \`${row.label}\` (x ${row.window.left}, y ${row.window.top})`,
+      ),
+    ),
     '',
     `## fixtures (${fixtures.length}장, 전부 시트에 있음)`,
     '',
@@ -411,6 +636,21 @@ async function main() {
     countTable(corpus.local),
     '',
     `로컬 파일이 아닌 참조(원격 URL, 누락 등): ${corpus.other.length}건. 전부 skip/unsupported.`,
+    '',
+    `## ${PREVIOUS}과 판정이 달라진 이미지`,
+    '',
+    changes === null
+      ? `\`notes/review/${PREVIOUS}/results.json\`이 없어 비교하지 못함.`
+      : [
+          `${PREVIOUS}에 없던 이미지(새 fixture, 새 corpus): ${changes.added}장. 아래는 양쪽에 다 있는 이미지 중 decision 또는 reason이 달라진 ${changes.changed.length}장.`,
+          '',
+          '| 이미지 | 이전 | 지금 | 시트 |',
+          '|---|---|---|---|',
+          ...changes.changed.map(
+            ({ entry, old }) =>
+              `| \`${entry.label}\` | ${old.decision} ${old.reason} ${Number(old.confidence).toFixed(2)} | ${entry.decision} ${entry.reason} ${entry.confidence.toFixed(2)} | ${sheetOf.get(entry.label) ?? '-'} |`,
+          ),
+        ].join('\n'),
     '',
     '## 판별이 애매했던 사례 (자동 추출: uncertain 이거나 convert인데 confidence < 0.75)',
     '',
@@ -430,7 +670,7 @@ async function main() {
   ].join('\n');
   await writeFile(join(OUT, 'summary.md'), summary);
   console.log(
-    `\nresults.json, summary.md and ${fixtureSheets.length + corpusSheets.length} sheets written to ${OUT}`,
+    `\nresults.json, summary.md and ${fixtureSheets.length + corpusSheets.length} + ${zoomSheets.length} sheets written to ${OUT}`,
   );
 }
 

@@ -322,6 +322,17 @@ describe('decide', () => {
       expect(got.detail).toContain('outside the kept regions');
     });
 
+    it('skips when pictures were found and even one photographic tile is not kept', () => {
+      // A grid of small photos of which some were kept and some were not.
+      const got = withRegions(photoTiles, { ...pictures, pictures: 13, photoTilesOutside: 1 });
+      expect(got).toMatchObject({ decision: 'skip', reason: 'mixed-content' });
+      expect(got.detail).toContain('outside the kept regions');
+      // Without any picture a stray photographic tile only lowers the confidence.
+      expect(
+        withRegions({ photoTiles: 1, photoTileShare: 0.002 }, { photoTilesOutside: 1 }),
+      ).toMatchObject({ decision: 'convert', reason: 'light-background' });
+    });
+
     it('calls an image that is mostly picture a photo, unless it is a figure on paper', () => {
       const mostly = { keptShare: 0.8, keptPictureShare: 0.8, pictures: 2 };
       const tiles = { photoTiles: 360, photoTileShare: 0.8, lightShare: 0.18 };
