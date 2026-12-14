@@ -63,6 +63,11 @@ export const THRESHOLDS = {
    */
   standaloneInk: 0.005,
   /**
+   * Share of the strong edges of the original (text, lines) that the dark
+   * variant would not show, from which nothing is converted.
+   */
+  contrastLost: 0.03,
+  /**
    * Floating content with light areas: small separate pieces of ink (glyphs)
    * from which it is a diagram with text, not a mark or a mascot.
    */
@@ -86,6 +91,17 @@ export function decide(m: ImageMetrics): Classification {
     const c = round(clamp01(confidence));
     if (c < CONFIDENCE_THRESHOLD)
       return skip('uncertain', c, `weak ${reason}${detail ? `: ${detail}` : ''}`);
+    // The contrast guard: the variant was made and compared with the original.
+    // Text or lines that would not be visible any more are worse than no
+    // dark variant at all.
+    const lost = m.contrast?.lostShare ?? 0;
+    if (lost >= THRESHOLDS.contrastLost) {
+      return skip(
+        'uncertain',
+        0.6 + 0.4 * ramp(lost, THRESHOLDS.contrastLost, 4 * THRESHOLDS.contrastLost),
+        `would lose contrast: ${Math.round(lost * 100)}% of the text and line edges would not be visible`,
+      );
+    }
     return {
       decision: 'convert',
       reason,

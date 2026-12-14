@@ -80,6 +80,19 @@ export interface ImageMetrics {
    * for raster images; SVGs are classified without it.
    */
   regions?: RegionMetrics;
+  /**
+   * The contrast guard: what the dark variant would lose. Measured only for
+   * images that would otherwise be converted.
+   */
+  contrast?: ContrastMetrics;
+}
+
+/** Results of the contrast guard (SPEC 4.2). */
+export interface ContrastMetrics {
+  /** Strong edges of the original (text, lines) that were examined. */
+  strongEdges: number;
+  /** Share of them that the dark variant no longer shows. */
+  lostShare: number;
 }
 
 /** Results of the region analysis (SPEC 4.3). Shares are of the visible pixels. */

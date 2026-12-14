@@ -5,14 +5,15 @@
 
 import sharp from 'sharp';
 import { createBaseMapping } from '../color/base.js';
-import { createDarkTransform } from '../color/transform.js';
-import { decodeRgba } from '../raster/pixels.js';
+import { createDarkTransform, DEFAULT_BG } from '../color/transform.js';
+import { measureContrastLoss, plannedPixels } from '../raster/guard.js';
+import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { isLossy, probeRaster } from '../raster/probe.js';
 import { analyzeRegions } from '../raster/regions.js';
-import { RASTER_OUTPUT_FORMATS } from '../raster/transform.js';
+import { RASTER_OUTPUT_FORMATS, transformPixelsSelective } from '../raster/transform.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg, transformSvg } from '../svg/transform.js';
-import type { Classification } from '../types.js';
+import type { Classification, ImageMetrics } from '../types.js';
 import { decide } from './decide.js';
 import { measure } from './metrics.js';
 
@@ -26,6 +27,31 @@ export interface ClassifiedImage extends Classification {
   kind?: ImageKind;
   /** Raster container format, or `svg`. */
   format?: string;
+}
+
+/** The light page an image was made for. */
+const LIGHT_PAGE = [255, 255, 255] as const;
+
+/**
+ * Decide, and when the answer is to convert, look at the variant first: the
+ * contrast guard may still say no. `variant` produces the pixels of the dark
+ * variant and the pixels the guard has no business with.
+ */
+async function decideGuarded(
+  metrics: ImageMetrics,
+  image: RgbaImage,
+  variant: () => Promise<{ image: RgbaImage; ignore?: Uint8Array } | null>,
+): Promise<Classification> {
+  const first = decide(metrics);
+  if (first.decision !== 'convert') return first;
+  const after = await variant();
+  if (!after) return first;
+  const loss = measureContrastLoss(image, after.image, LIGHT_PAGE, DEFAULT_BG, after.ignore);
+  metrics.contrast = {
+    strongEdges: loss.strongEdges,
+    lostShare: Math.round(loss.lostShare * 10000) / 10000,
+  };
+  return decide(metrics);
 }
 
 const unsupported = (detail: string, extra: Partial<ClassifiedImage> = {}): ClassifiedImage => ({
@@ -47,6 +73,7 @@ export async function rasterizeSvg(source: Buffer, minSide = 256, maxSide = 1024
     image: await decodeRgba(source, { density }),
     width: meta.width ?? 0,
     height: meta.height ?? 0,
+    density,
   };
 }
 
@@ -83,7 +110,18 @@ async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
     return unsupported('unreadable: SVG could not be rendered', base);
   }
   if (Math.min(raster.width, raster.height) < MIN_SIDE) return unsupported('tiny', base);
-  return { ...decide(measure(raster.image)), ...base };
+  const result = await decideGuarded(measure(raster.image), raster.image, async () => {
+    try {
+      const image = await decodeRgba(Buffer.from(analysis.svg, 'utf8'), {
+        density: raster.density,
+      });
+      const same = image.width === raster.image.width && image.height === raster.image.height;
+      return same ? { image } : null;
+    } catch {
+      return null;
+    }
+  });
+  return { ...result, ...base };
 }
 
 /** Classify the bytes of an image file. Never throws for bad input. */
@@ -111,6 +149,12 @@ export async function classifyImage(input: Buffer): Promise<ClassifiedImage> {
   }
   // Rasters go through the selective engine: its region analysis says what
   // would be kept and whether every picture separates cleanly.
-  const plan = analyzeRegions(image, createBaseMapping(), { lossy: isLossy(info) });
-  return { ...decide(measure(image, plan)), ...base };
+  const mapping = createBaseMapping();
+  const plan = analyzeRegions(image, mapping, { lossy: isLossy(info) });
+  const result = await decideGuarded(measure(image, plan), image, async () => {
+    const after = { ...image, data: Buffer.from(image.data) };
+    transformPixelsSelective(after, mapping, plan);
+    return { image: after, ignore: plannedPixels(plan) };
+  });
+  return { ...result, ...base };
 }

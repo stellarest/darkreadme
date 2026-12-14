@@ -44,6 +44,18 @@ describe('fixture verdicts', () => {
     }
   });
 
+  it('checks the variant of everything it converts with the contrast guard', async () => {
+    for (const name of ['flowchart-white.png', 'diagram-highlight.png', 'svg-attributes.svg']) {
+      const got = await classifyImage(await fixture(name));
+      expect(got.decision, name).toBe('convert');
+      expect(got.metrics?.contrast?.strongEdges, name).toBeGreaterThan(100);
+      expect(got.metrics?.contrast?.lostShare, name).toBeLessThan(0.01);
+    }
+    // What is skipped anyway is not measured.
+    const skipped = await classifyImage(await fixture('figure-pale-patches.png'));
+    expect(skipped.metrics?.contrast).toBeUndefined();
+  });
+
   it('says why unsupported inputs are unsupported', async () => {
     const detail = async (name: string) => (await classifyImage(await fixture(name))).detail;
     expect(await detail('animated.gif')).toBe('animated');
@@ -334,6 +346,18 @@ describe('decide', () => {
       expect(got.detail).toContain('light textured areas');
       // A trace of it (the cut-off end of a shadow) is not enough.
       expect(withRegions({}, { paleTextureShare: 0.001 }).decision).toBe('convert');
+    });
+
+    it('skips when the variant would lose text or lines, and says so', () => {
+      const got = withRegions({ contrast: { strongEdges: 5000, lostShare: 0.08 } });
+      expect(got).toMatchObject({ decision: 'skip', reason: 'uncertain' });
+      expect(got.detail).toContain('would lose contrast');
+      expect(got.detail).toContain('8%');
+      expect(got.confidence).toBeGreaterThanOrEqual(CONFIDENCE_THRESHOLD);
+      // A trace of it (a hairline that merges with a kept edge) is not enough.
+      expect(withRegions({ contrast: { strongEdges: 5000, lostShare: 0.01 } }).decision).toBe(
+        'convert',
+      );
     });
 
     it('skips when photographic content lies outside the kept regions', () => {

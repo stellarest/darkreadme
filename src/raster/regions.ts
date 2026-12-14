@@ -208,6 +208,8 @@ export interface RegionPlan {
   height: number;
   /** 1 where the output pixel must be the input pixel, untouched. */
   keep: Uint8Array;
+  /** What a kept pixel belongs to: 1 a vivid fill, 2 a picture; 0 elsewhere. */
+  kind: Uint8Array;
   /** Pixels with an explicit output color (fringe, shadows)... */
   overrideIndex: Int32Array;
   /** ...as packed 0xRRGGBB. */
@@ -1555,14 +1557,12 @@ export function analyzeRegions(
     }
   }
 
-  if (options.inspect) {
-    options.inspect.kind = kind;
-    options.inspect.shadow = shadowKind;
-  }
+  if (options.inspect) options.inspect.shadow = shadowKind;
   return {
     width,
     height,
     keep,
+    kind,
     overrideIndex: overrides.index,
     overrideColor: overrides.color,
     overrides: overrides.length,
