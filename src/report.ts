@@ -1,6 +1,6 @@
 /** Terminal and JSON renderings of a dry-run report (SPEC 4.5). */
 
-import type { Report } from './run.js';
+import type { ImageReport, Report } from './run.js';
 
 export function formatText(report: Report, version: string): string {
   const lines: string[] = [];
@@ -46,7 +46,12 @@ export function formatJson(
         settings,
         files: report.files,
         totals: report.totals,
-        images: report.images.map(({ absolutePath: _absolutePath, ...image }) => image),
+        // Absolute paths are machine-specific; the report only carries relative ones.
+        images: report.images.map((image) => {
+          const portable: Partial<ImageReport> = { ...image };
+          delete portable.absolutePath;
+          return portable;
+        }),
         references: report.references,
       },
       null,

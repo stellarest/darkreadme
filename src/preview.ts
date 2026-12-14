@@ -29,7 +29,7 @@ export async function renderPreview(report: Report, transform: DarkTransform): P
       `<span class="conf">${image.confidence.toFixed(2)}</span>` +
       (image.detail ? ` <span class="detail">${escapeHtml(image.detail)}</span>` : '') +
       `</div>`;
-    let original = '';
+    let original: string;
     let variant = `<div class="none">skipped: ${escapeHtml(image.reason)}</div>`;
     if (image.absolutePath && image.format && MIME_TYPES[image.format]) {
       const bytes = await readFile(image.absolutePath);
