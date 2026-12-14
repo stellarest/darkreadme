@@ -101,9 +101,9 @@ async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
   metrics.svg = conversion.engine;
   const result = await decideGuarded(metrics, raster.image, async () => {
     try {
-      const image = await decodeRgba(Buffer.from(conversion.svg, 'utf8'), {
-        density: raster.density,
-      });
+      const image =
+        conversion.variant ??
+        (await decodeRgba(Buffer.from(conversion.svg, 'utf8'), { density: raster.density }));
       if (image.width !== raster.image.width || image.height !== raster.image.height) return null;
       return plan ? { image, ignore: keptNeighborhood(plan) } : { image };
     } catch {

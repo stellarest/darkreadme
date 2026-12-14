@@ -111,6 +111,15 @@ export interface SvgEngineMetrics {
    * that impossible, and the plain raster rules decided instead.
    */
   canvasIslands?: boolean;
+  /** Slots shared by kept and changed content that were split per element... */
+  sharedSlots?: number;
+  /** ...and the elements whose original color was pinned to do so. */
+  pinned?: number;
+  /**
+   * Why the result must not be used unasked: a color is shared by kept and
+   * changed content and could not be split per element. The image is skipped.
+   */
+  conflict?: string;
 }
 
 /** Results of the contrast guard (SPEC 4.2). */

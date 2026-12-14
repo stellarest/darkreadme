@@ -68,13 +68,6 @@ export const THRESHOLDS = {
    */
   contrastLost: 0.03,
   /**
-   * Floating SVG content: share of standalone ink from which the image is
-   * mostly a dark wordmark, converted even with a light mark next to it...
-   */
-  wordmarkInk: 0.5,
-  /** ...as long as no more than this share of the rest is light. */
-  wordmarkLight: 0.4,
-  /**
    * Floating content with light areas: small separate pieces of ink (glyphs)
    * from which it is a diagram with text, not a mark or a mascot.
    */
@@ -98,6 +91,10 @@ export function decide(m: ImageMetrics): Classification {
     const c = round(clamp01(confidence));
     if (c < CONFIDENCE_THRESHOLD)
       return skip('uncertain', c, `weak ${reason}${detail ? `: ${detail}` : ''}`);
+    // An SVG in which one color paints both a kept mark and content that
+    // would change, and that could not be split per element: part of the mark
+    // would change with the rest. Leaving the image alone is better.
+    if (m.svg?.conflict) return skip('uncertain', c, m.svg.conflict);
     // The contrast guard: the variant was made and compared with the original.
     // Text or lines that would not be visible any more are worse than no
     // dark variant at all.
@@ -200,26 +197,6 @@ export function decide(m: ImageMetrics): Classification {
         );
         return convert('dark-on-transparent', (0.5 + 0.5 * strength) * clean);
       }
-    }
-    if (
-      r &&
-      m.svg?.engine === 'selective' &&
-      r.inkStandaloneShare >= THRESHOLDS.wordmarkInk &&
-      restLight <= THRESHOLDS.wordmarkLight
-    ) {
-      // An SVG whose light mark shares colors with its wordmark could not
-      // keep the mark as it is, so the mark turns dark with the paper. Most
-      // of the image is a wordmark that would vanish on a dark page: a
-      // readable name with a darker mark beats an unreadable name.
-      const strength = Math.min(
-        ramp(r.inkStandaloneShare, THRESHOLDS.wordmarkInk, THRESHOLDS.wordmarkInk + 0.1),
-        1 - ramp(restLight, THRESHOLDS.wordmarkLight - 0.1, THRESHOLDS.wordmarkLight),
-      );
-      return convert(
-        'dark-on-transparent',
-        (0.5 + 0.4 * strength) * clean,
-        'mostly a dark wordmark on a transparent canvas',
-      );
     }
     // Mostly dark content vanishes on a dark page. A flat logo with only a
     // few colors qualifies with less dark in it (colored mark + black

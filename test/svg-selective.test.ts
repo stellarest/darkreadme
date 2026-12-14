@@ -5,7 +5,8 @@ import { convertImage } from '../src/convert.js';
 import { createDarkTransform } from '../src/color/transform.js';
 import type { RgbaImage } from '../src/raster/pixels.js';
 import { analyzeRegions } from '../src/raster/regions.js';
-import { convertSvg } from '../src/svg/selective.js';
+import { decodeRgba } from '../src/raster/pixels.js';
+import { convertSvg, SHARED_COLOR_CONFLICT } from '../src/svg/selective.js';
 import { rewriteSvg, transformSvg } from '../src/svg/transform.js';
 import { fixtureText } from './helpers.js';
 
@@ -97,6 +98,38 @@ describe('rewriteSvg: color slots', () => {
     expect(result.svg).toContain('text-rendering="optimizeSpeed"');
   });
 
+  it('pins declarations inline on drawing elements, and nowhere else', () => {
+    const source = svg(
+      '<style>.a{fill:#102030}</style>' +
+        '<g class="a"><rect class="a" width="10" height="10"/>' +
+        '<circle class="a" style="stroke:#fff; " r="4"/><path class="a" style="" d="M0 0h4v4z"/></g>' +
+        '<mask id="m"><rect class="a" width="10" height="10"/></mask>',
+    );
+    const asked: number[] = [];
+    const result = rewriteSvg(source, () => null, {
+      pin: (element) => {
+        asked.push(element);
+        return element === 5 ? null : `fill:#00000${element}`;
+      },
+    });
+    // Elements count in document order: svg 0, style 1, g 2, rect 3, circle 4,
+    // path 5, mask 6, rect 7. Containers and mask content are not asked.
+    expect(asked).toEqual([3, 4, 5]);
+    expect(result.svg).toBe(
+      source
+        .replace('<rect class="a"', '<rect style="fill:#000003" class="a"')
+        .replace('style="stroke:#fff; "', 'style="stroke:#fff;fill:#000004"')
+        // What a mask always gets: its default paint stated, so it stays black.
+        .replace('<mask ', '<mask fill="#000000" '),
+    );
+    // Pins are not slots.
+    expect(result.slots.map((slot) => [hex(slot.rgb), slot.property])).toEqual([
+      ['#102030', 'fill'],
+      ['#ffffff', 'stroke'],
+      ['#000000', 'fill'],
+    ]);
+  });
+
   it('reports color animations', () => {
     const source = svg(
       '<rect width="10" height="10" fill="#000"><animate attributeName="fill" values="#000;#f00"/></rect>',
@@ -149,7 +182,7 @@ describe('convertSvg: selective', () => {
     );
   });
 
-  it('falls back to the plain raster rules when the mark shares a color with the wordmark', async () => {
+  it('splits a color that the mark shares with the wordmark, element by element', async () => {
     const face = (x: number, y: number, side: number) =>
       '<style>.d{fill:#161622}.l{fill:#d2d6d7}.b{fill:#5173f1}</style>' +
       `<rect class="l" x="${x}" y="${y}" width="${side}" height="${side}" rx="12"/>` +
@@ -159,23 +192,136 @@ describe('convertSvg: selective', () => {
     const wordmark = bars(130, 15, 5, 'class="d"').replaceAll('width="14"', 'width="19"');
     const source = svg(face(20, 40, 80) + wordmark + bars(360, 15, 5, 'class="b"'));
     const result = await convertSvg(source, t);
-    expect(result.engine).toMatchObject({ engine: 'selective', canvasIslands: false });
-    // The blue stays, dark and light both take the base mapping.
-    expect(result.svg).toContain('.b{fill:#5173f1}');
-    expect(result.svg).toContain(`.d{fill:${hex(base.rgb8(0x16, 0x16, 0x22))}}`);
-    expect(result.svg).toContain(`.l{fill:${hex(base.rgb8(0xd2, 0xd6, 0xd7))}}`);
-    // Such an image is mostly a wordmark: it is converted.
+    expect(result.engine).toMatchObject({
+      engine: 'selective',
+      canvasIslands: true,
+      sharedSlots: 1,
+      pinned: 2,
+    });
+    expect(result.engine.conflict).toBeUndefined();
+    // The rule turns light for the wordmark; the two eyes get the original
+    // color pinned inline; nothing else changes.
+    const mapped = hex(base.rgb8(0x16, 0x16, 0x22));
+    expect(result.svg).toBe(
+      source
+        .replace('.d{fill:#161622}', `.d{fill:${mapped}}`)
+        .replaceAll('<circle class="d"', '<circle style="fill:#161622" class="d"')
+        .replace('<svg ', `<svg fill="${hex(base.fg)}" `),
+    );
+    // The proof is in the rendering: the whole face is what it was.
+    const before = await decodeRgba(Buffer.from(source));
+    const after = await decodeRgba(Buffer.from(result.svg));
+    for (let y = 40; y < 120; y++) {
+      for (let x = 20; x < 100; x++) {
+        const p = (y * before.width + x) * 4;
+        expect(after.data.subarray(p, p + 4), `${x},${y}`).toEqual(before.data.subarray(p, p + 4));
+      }
+    }
+    // ...and the wordmark is light.
+    const p = (20 * before.width + 135) * 4;
+    expect([...after.data.subarray(p, p + 3)]).toEqual([...base.rgb8(0x16, 0x16, 0x22)]);
+
     const verdict = await classifyImage(Buffer.from(source));
     expect(verdict).toMatchObject({ decision: 'convert', reason: 'dark-on-transparent' });
-    expect(verdict.detail).toContain('wordmark');
-    expect(verdict.metrics?.svg).toMatchObject({ engine: 'selective', canvasIslands: false });
+    expect(verdict.metrics?.svg).toMatchObject({ engine: 'selective', pinned: 2 });
 
-    // With a mark as large as the wordmark the mark would suffer: skipped.
+    // The size of the mark does not matter any more: it is kept whole.
     const large = svg(face(20, 20, 120) + bars(170, 40, 3, 'class="d"'));
     expect(await classifyImage(Buffer.from(large))).toMatchObject({
-      decision: 'skip',
-      reason: 'uncertain',
+      decision: 'convert',
+      reason: 'dark-on-transparent',
     });
+  });
+
+  it('pins the label on a chip when its color also paints text on the page', async () => {
+    const source = svg(
+      '<style>.t{fill:#101010}</style><rect width="480" height="160" fill="#ffffff"/>' +
+        bars(20, 20, 4, 'class="t"') +
+        '<rect x="260" y="30" width="200" height="100" fill="#ffd400"/>' +
+        bars(275, 50, 2, 'class="t"').replaceAll('class="t"', 'class="t" style="stroke:none"'),
+    );
+    const result = await convertSvg(source, t);
+    // Of the 20 bars drawn over the chip, 16 lie on it; the others are on the page.
+    expect(result.engine).toMatchObject({ engine: 'selective', sharedSlots: 1, pinned: 16 });
+    expect(result.svg).toContain(`.t{fill:${hex(base.rgb8(0x10, 0x10, 0x10))}}`);
+    // The pin goes last in an existing style attribute.
+    expect(result.svg.match(/style="stroke:none;fill:#101010"/g)).toHaveLength(16);
+    expect(result.svg.match(/style="stroke:none"/g)).toHaveLength(4);
+    expect(result.svg).toContain('fill="#ffd400"');
+    expect(await classifyImage(Buffer.from(source))).toMatchObject({
+      decision: 'convert',
+      reason: 'light-background',
+    });
+  });
+
+  it('marks a conflict, and the classifier skips, when one element lies on both sides', async () => {
+    // One path draws a bar on the page and the label on the chip.
+    const source = svg(
+      '<style>.t{fill:#101010}</style><rect width="480" height="160" fill="#ffffff"/>' +
+        bars(20, 20, 4, 'fill="#222222"') +
+        '<rect x="260" y="30" width="200" height="100" fill="#ffd400"/>' +
+        '<path class="t" d="M30 130h120v16h-120z M280 60h120v30h-120z"/>',
+    );
+    const result = await convertSvg(source, t);
+    expect(result.engine.conflict).toBe(SHARED_COLOR_CONFLICT);
+    // A forced conversion still gets the uniform function's best effort.
+    expect(result.engine.engine).toBe('uniform');
+    expect(result.svg).toBe(transformSvg(source, t).svg);
+    const verdict = await classifyImage(Buffer.from(source));
+    expect(verdict).toMatchObject({ decision: 'skip', reason: 'uncertain' });
+    expect(verdict.detail).toBe(SHARED_COLOR_CONFLICT);
+  });
+
+  it('marks a conflict when the shared color is not a plain fill or stroke', async () => {
+    // The label and the page text take their color from `color`.
+    const source = svg(
+      '<style>.t{color:#101010}</style><rect width="480" height="160" fill="#ffffff"/>' +
+        bars(20, 20, 4, 'class="t" fill="currentColor"') +
+        '<rect x="260" y="30" width="200" height="100" fill="#ffd400"/>' +
+        bars(275, 50, 2, 'class="t" fill="currentColor"'),
+    );
+    const result = await convertSvg(source, t);
+    expect(result.engine.conflict).toBe(SHARED_COLOR_CONFLICT);
+    expect((await classifyImage(Buffer.from(source))).decision).toBe('skip');
+  });
+
+  it('lets the plain raster rules decide when the kept content is nothing but the shared color', async () => {
+    // A halftone: where the gray dots merge they form an island on the
+    // canvas, but it is the same gray as the loose dots. No mark to protect.
+    const dots = Array.from(
+      { length: 60 },
+      (_, k) =>
+        `<circle class="g" cx="${150 + (k % 20) * 12}" cy="${40 + Math.floor(k / 20) * 30}" r="1.6"/>`,
+    ).join('');
+    const source = svg(
+      '<style>.g{fill:#707070}.k{fill:#111111}</style>' +
+        '<rect class="g" x="30" y="40" width="70" height="70"/>' +
+        dots +
+        bars(150, 120, 1, 'class="k"'),
+    );
+    const result = await convertSvg(source, t);
+    expect(result.engine).toMatchObject({
+      engine: 'selective',
+      canvasIslands: false,
+      keptSlots: 0,
+    });
+    expect(result.engine.conflict).toBeUndefined();
+    expect(result.svg).toContain(`.g{fill:${hex(base.rgb8(0x70, 0x70, 0x70))}}`);
+    expect(result.svg).not.toContain('style=');
+  });
+
+  it('finds a color that only shows through a group opacity, and keeps it on a chip', async () => {
+    const source = svg(
+      '<rect width="480" height="160" fill="#ffffff"/>' +
+        bars(20, 20, 4, 'fill="#111111"') +
+        '<rect x="260" y="30" width="200" height="100" fill="#ffd400"/>' +
+        '<g opacity="0.5"><rect x="280" y="50" width="160" height="60" fill="#333344"/></g>',
+    );
+    const result = await convertSvg(source, t);
+    expect(result.engine.engine).toBe('selective');
+    expect(result.engine.locatedShare).toBeLessThan(1);
+    expect(result.svg).toContain('fill="#ffd400"');
+    expect(result.svg).toContain('fill="#333344"');
   });
 
   it('maps paper and ink of an opaque drawing and keeps a vivid chip with its label', async () => {
@@ -205,20 +351,6 @@ describe('convertSvg: selective', () => {
 
 describe('convertSvg: fallback to the uniform color function', () => {
   const uniform = (source: string) => transformSvg(source, t).svg;
-
-  it('when one color paints both a kept region and the page', async () => {
-    // One rule colors the label on the chip and the text on the page.
-    const source = svg(
-      '<style>.t{fill:#101010}</style><rect width="480" height="160" fill="#ffffff"/>' +
-        bars(20, 20, 4, 'class="t"') +
-        '<rect x="260" y="30" width="200" height="100" fill="#ffd400"/>' +
-        bars(275, 50, 2, 'class="t"'),
-    );
-    const result = await convertSvg(source, t);
-    expect(result.engine).toMatchObject({ engine: 'uniform' });
-    expect(result.engine.fallback).toContain('both kept and mapped');
-    expect(result.svg).toBe(uniform(source));
-  });
 
   it('when gradients hide which color paints what', async () => {
     const source = await fixtureText('svg-gradient.svg');

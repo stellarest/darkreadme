@@ -95,6 +95,11 @@ export interface SvgSlot {
   translucent: boolean;
   /** A gradient stop: it paints blends, never its own color alone. */
   gradient: boolean;
+  /**
+   * The property the color is stated for (`fill`, `stroke`, `stop-color`,
+   * ...), lower-cased; null where there is no single one (an animation).
+   */
+  property: string | null;
   /** The rewrite puts the slot's color into the output. */
   used: boolean;
 }
@@ -115,7 +120,29 @@ export type SvgSlotMapper = (
 export interface SvgRewriteOptions {
   /** Attributes to add to the root element when it does not have them. */
   rootAttributes?: Record<string, string>;
+  /**
+   * Declarations to add to the inline style of an element that draws (see
+   * `DRAWING_ELEMENTS`), or null for none. Elements are numbered in document
+   * order, like slots. An inline declaration wins over every style rule and
+   * every inherited value, so this pins the paint of one element whatever
+   * rule it shares with others. Elements inside a mask are never asked for.
+   */
+  pin?: (element: number) => string | null;
 }
+
+/** Elements that draw with a fill and a stroke of their own. */
+const DRAWING_ELEMENTS = new Set([
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'textpath',
+]);
 
 interface Edit {
   start: number;
@@ -176,14 +203,20 @@ export function rewriteSvg(
   const slots: SvgSlot[] = [];
   let animatesColor = false;
   // What the slots allocated by the current `mapValue` call are.
-  let slotGradient = false;
+  let slotProperty: string | null = null;
   const mapColor = (c: ParsedColor) => {
     const rgb = [Math.round(c.r), Math.round(c.g), Math.round(c.b)] as const;
-    slots.push({ rgb, translucent: c.alphaText !== null, gradient: slotGradient, used: true });
+    slots.push({
+      rgb,
+      translucent: c.alphaText !== null,
+      gradient: slotProperty === 'stop-color',
+      property: slotProperty,
+      used: true,
+    });
     return map(rgb, slots.length - 1);
   };
-  const mapValue = (value: string, gradient = false) => {
-    slotGradient = gradient;
+  const mapValue = (value: string, property: string | null) => {
+    slotProperty = property;
     return replaceColorsInValue(value, mapColor);
   };
   /** The slots allocated since `from` are not written to the output. */
@@ -191,14 +224,20 @@ export function rewriteSvg(
     for (let k = from; k < slots.length; k++) (slots[k] as SvgSlot).used = false;
   };
   /** A black that the markup implies; each gets a slot of its own. */
-  const impliedBlack = (gradient = false): string | null => {
-    slots.push({ rgb: [0, 0, 0], translucent: false, gradient, used: true });
+  const impliedBlack = (property: string): string | null => {
+    slots.push({
+      rgb: [0, 0, 0],
+      translucent: false,
+      gradient: property === 'stop-color',
+      property,
+      used: true,
+    });
     const mapped = map([0, 0, 0], slots.length - 1);
     return mapped ? hex(mapped) : null;
   };
   /** ` name="color"` for an implied black, or nothing when it stays implied. */
-  const impliedAttribute = (name: string, gradient = false): string => {
-    const color = impliedBlack(gradient);
+  const impliedAttribute = (name: string): string => {
+    const color = impliedBlack(name);
     return color === null ? '' : ` ${name}="${color}"`;
   };
 
@@ -216,7 +255,7 @@ export function rewriteSvg(
       if (!CSS_COLOR_PROPERTIES.has(property) && !isCustom) return null;
       noteValue(value);
       const firstSlot = slots.length;
-      const replaced = mapValue(value, property === 'stop-color');
+      const replaced = mapValue(value, property);
       const hasColors = slots.length > firstSlot;
       if (isCustom) {
         // Custom properties are rewritten only when the whole value is one color.
@@ -248,6 +287,7 @@ export function rewriteSvg(
   let maskDepth = 0; // > 0 while inside <mask>
   let styleDepth = 0; // > 0 while inside <style>
   let root: Extract<SvgToken, { type: 'open' }> | null = null;
+  let element = -1;
   const pendingStops: Extract<SvgToken, { type: 'open' }>[] = [];
   const pendingFloods: Extract<SvgToken, { type: 'open' }>[] = [];
   const pendingMasks: { token: Extract<SvgToken, { type: 'open' }>; inherits: boolean }[] = [];
@@ -286,6 +326,7 @@ export function rewriteSvg(
     const lower = token.name.toLowerCase();
     const styleAttr = attr(token, 'style');
     if (root === null && lower === 'svg') root = token;
+    element++;
 
     // Unsafe constructs.
     if (lower === 'image' || lower === 'feimage') unsafe.add('embedded-image');
@@ -314,21 +355,31 @@ export function rewriteSvg(
       pendingMasks.push({ token, inherits: parentSetsPaint });
     }
 
+    const pinned =
+      options.pin && !insideMask && DRAWING_ELEMENTS.has(lower) ? options.pin(element) : null;
     for (const a of token.attrs) {
       const name = a.name.toLowerCase();
       if (COLOR_ATTRIBUTES.has(name)) {
         noteValue(a.value);
         if (a.value.includes('&')) unsafe.add('entity-in-color');
         else if (!insideMask) {
-          const replaced = mapValue(a.value, name === 'stop-color');
+          const replaced = mapValue(a.value, name);
           if (replaced !== a.value)
             edits.push({ start: a.valueStart, end: a.valueEnd, text: replaced });
         }
       } else if (name === 'style') {
-        const rewritten = rewriteDeclarations(a.value, true, !insideMask, false);
+        let rewritten = rewriteDeclarations(a.value, true, !insideMask, false);
+        if (pinned) {
+          // Later declarations win: the pin goes last.
+          const body = rewritten.trimEnd();
+          rewritten = body + (body === '' || body.endsWith(';') ? '' : ';') + pinned;
+        }
         if (rewritten !== a.value)
           edits.push({ start: a.valueStart, end: a.valueEnd, text: rewritten });
       }
+    }
+    if (pinned && !styleAttr) {
+      edits.push({ start: token.nameEnd, end: token.nameEnd, text: ` style="${pinned}"` });
     }
 
     // SMIL color animations.
@@ -338,7 +389,7 @@ export function rewriteSvg(
         for (const a of token.attrs) {
           if (['values', 'from', 'to'].includes(a.name.toLowerCase())) {
             animatesColor = true;
-            const replaced = mapValue(a.value);
+            const replaced = mapValue(a.value, null);
             if (replaced !== a.value)
               edits.push({ start: a.valueStart, end: a.valueEnd, text: replaced });
           }
@@ -389,7 +440,7 @@ export function rewriteSvg(
 
   for (const stop of pendingStops) {
     if (stylesheetSetsStopColor) continue;
-    const text = impliedAttribute('stop-color', true);
+    const text = impliedAttribute('stop-color');
     if (text) edits.push({ start: stop.nameEnd, end: stop.nameEnd, text });
   }
   for (const flood of pendingFloods) {

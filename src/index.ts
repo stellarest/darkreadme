@@ -23,7 +23,7 @@ export type { RegionPlan, RegionStats } from './raster/regions.js';
 export { decodeRgba } from './raster/pixels.js';
 export { probeRaster } from './raster/probe.js';
 export { transformSvg, rewriteSvg, looksLikeSvg } from './svg/transform.js';
-export { convertSvg, SVG_SELECTIVE } from './svg/selective.js';
+export { convertSvg, SVG_SELECTIVE, SHARED_COLOR_CONFLICT } from './svg/selective.js';
 export type { SvgConversion } from './svg/selective.js';
 export { measureContrastLoss, plannedPixels, GUARD } from './raster/guard.js';
 export { SvgParseError } from './svg/tokenize.js';
