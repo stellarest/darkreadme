@@ -7,7 +7,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { classifyImage, type ClassifiedImage } from './classify/index.js';
-import { findImageReferences, type ImageReference } from './discover/markdown.js';
+import {
+  findImageReferences,
+  type CompactPicture,
+  type ImageReference,
+} from './discover/markdown.js';
 import {
   findDarkSibling,
   findRepositoryRoot,
@@ -47,10 +51,20 @@ export interface ReferenceReport {
   kind: ImageReference['kind'];
   /** URL as written. */
   src: string;
+  alt: string;
+  title: string | null;
   /** Key of the entry in `images` this reference belongs to. */
   image: string;
   decision: Decision;
   reason: ReasonCode;
+  /** Why this particular reference is skipped, when it is not the image's own reason. */
+  detail?: string;
+  /**
+   * The reference is the image of a `<picture>` darkreadme wrote earlier: its
+   * dark source points to the variant darkreadme generated for this image or
+   * to the author-made variant it adopted.
+   */
+  picture?: CompactPicture;
 }
 
 export interface ImageReport {
@@ -146,6 +160,11 @@ const OVERRIDABLE: ReadonlySet<ReasonCode> = new Set([
   'uncertain',
 ]);
 
+/** Repository root that a Markdown file's `/absolute` image paths refer to. */
+export function repositoryRootOf(file: string, cwd: string, root?: string): string {
+  return root ? resolve(root) : (findRepositoryRoot(dirname(file)) ?? resolve(cwd));
+}
+
 export async function run(options: RunOptions): Promise<Report & { unmatched: string[] }> {
   const cwd = resolve(options.cwd);
   const { files, unmatched } = collectMarkdownFiles(cwd, options.paths);
@@ -173,7 +192,7 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
 
   for (const file of files) {
     const markdown = readFileSync(file, 'utf8');
-    const root = options.root ? resolve(options.root) : (findRepositoryRoot(dirname(file)) ?? cwd);
+    const root = repositoryRootOf(file, cwd, options.root);
     for (const ref of findImageReferences(markdown)) {
       const source = resolveSource(ref.src, file, root);
       const key = source.type === 'local' ? source.path : ref.src;
@@ -184,13 +203,37 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
       }
       image.references++;
 
+      // A <picture> darkreadme wrote is not "already themed": it is ours to keep up to date.
+      let picture: CompactPicture | undefined;
+      if (
+        ref.compactPicture &&
+        ref.inThemedPicture &&
+        source.type === 'local' &&
+        source.themeFragment === null
+      ) {
+        const dark = resolveSource(ref.compactPicture.srcset, file, root);
+        const darkPath =
+          dark.type === 'local' || dark.type === 'missing' ? dark.path.normalize('NFC') : null;
+        if (
+          darkPath !== null &&
+          (generated.get(darkPath) === source.path.normalize('NFC') ||
+            findDarkSibling(source.path, isGenerated)?.normalize('NFC') === darkPath)
+        )
+          picture = ref.compactPicture;
+      }
+
       // Reference-level overrides: this particular mention is already themed
       // or opted out, whatever the image itself is.
       let decision = image.decision;
       let reason = image.reason;
-      if (ref.inThemedPicture || source.themeFragment !== null)
+      let detail: string | undefined;
+      // In darkreadme's own <picture>, the image's decision stands.
+      if (!picture && (ref.inThemedPicture || source.themeFragment !== null))
         [decision, reason] = ['skip', 'already-themed'];
       else if (ref.ignored) [decision, reason] = ['skip', 'excluded'];
+      else if (!picture && ref.inPicture && (decision === 'convert' || reason === 'adopted'))
+        // A <picture> cannot be nested in another one.
+        [decision, reason, detail] = ['skip', 'unsupported', 'inside a <picture> element'];
       references.push({
         file: posixRelative(cwd, file),
         line: ref.line,
@@ -199,9 +242,13 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
         end: ref.end,
         kind: ref.kind,
         src: ref.src,
+        alt: ref.alt,
+        title: ref.title,
         image: image.path,
         decision,
         reason,
+        ...(detail ? { detail } : {}),
+        ...(picture ? { picture } : {}),
       });
     }
   }
@@ -314,6 +361,16 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
         reason: 'excluded',
         confidence: 1,
         detail: 'darkreadme-ignore comment',
+      });
+    } else if (
+      own.length > 0 &&
+      image.decision === 'convert' &&
+      own.every((r) => r.decision === 'skip')
+    ) {
+      Object.assign(image, {
+        decision: 'skip',
+        reason: own[0]!.reason,
+        detail: own[0]!.detail ?? 'no reference can use a dark variant',
       });
     }
   }

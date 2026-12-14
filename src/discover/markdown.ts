@@ -7,6 +7,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import type { Definition, Nodes } from 'mdast';
+import { attribute, readTag, tokenizeHtml } from './html.js';
 
 export type ReferenceKind = 'markdown' | 'markdown-reference' | 'html';
 
@@ -30,55 +31,70 @@ export interface ImageReference {
   inThemedPicture: boolean;
   /** `<!-- darkreadme-ignore -->` on the same line or the line before. */
   ignored: boolean;
+  /** The `<img>` is the image of a `<picture>` in the shape darkreadme writes. */
+  compactPicture: CompactPicture | null;
 }
 
-const TAG =
-  /<!--([\s\S]*?)-->|<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g;
-const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-
-const ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
-
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
-    if (body.startsWith('#')) {
-      const code =
-        body.charAt(1).toLowerCase() === 'x'
-          ? parseInt(body.slice(2), 16)
-          : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : whole;
-    }
-    return ENTITIES[body.toLowerCase()] ?? whole;
-  });
+/**
+ * The exact single-line `<picture>` darkreadme writes (SPEC 4.4). Only a
+ * picture of exactly this shape can be darkreadme's own; whether it is, the
+ * caller decides from where its `srcset` points.
+ */
+export interface CompactPicture {
+  /** Offsets of the whole `<picture>...</picture>`. */
+  start: number;
+  end: number;
+  /** The `srcset` value, decoded, and the offsets of its raw text. */
+  srcset: string;
+  srcsetStart: number;
+  srcsetEnd: number;
 }
 
-function parseAttributes(text: string): Map<string, string> {
-  const attrs = new Map<string, string>();
-  for (const m of text.matchAll(ATTRIBUTE)) {
-    const name = (m[1] as string).toLowerCase();
-    if (!attrs.has(name)) attrs.set(name, decodeEntities(m[2] ?? m[3] ?? m[4] ?? ''));
-  }
-  return attrs;
+export const DARK_SOURCE_PREFIX = '<picture><source media="(prefers-color-scheme: dark)" srcset="';
+
+function matchCompactPicture(
+  markdown: string,
+  at: number,
+): (CompactPicture & { imgStart: number }) | null {
+  if (!markdown.startsWith(DARK_SOURCE_PREFIX, at)) return null;
+  const source = readTag(markdown, at + '<picture>'.length);
+  if (!source || source.type !== 'tag' || source.name !== 'source') return null;
+  const srcset = attribute(source, 'srcset');
+  if (
+    source.attributes.length !== 2 ||
+    srcset?.quote !== '"' ||
+    srcset.valueEnd === null ||
+    srcset.valueStart === null ||
+    markdown.slice(srcset.valueEnd, source.end) !== '">'
+  )
+    return null;
+  const img = readTag(markdown, source.end);
+  if (!img || img.type !== 'tag' || img.name !== 'img' || img.closing) return null;
+  if (!markdown.startsWith('</picture>', img.end)) return null;
+  return {
+    start: at,
+    end: img.end + '</picture>'.length,
+    srcset: srcset.value,
+    srcsetStart: srcset.valueStart,
+    srcsetEnd: srcset.valueEnd,
+    imgStart: img.start,
+  };
 }
 
 interface PictureState {
   themed: boolean;
   images: ImageReference[];
+  compact: (CompactPicture & { imgStart: number }) | null;
 }
 
 export function findImageReferences(markdown: string): ImageReference[] {
-  const tree = fromMarkdown(markdown, {
+  // The parser drops a leading byte order mark and counts offsets without it.
+  const bom = markdown.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const tree = fromMarkdown(bom ? markdown.slice(1) : markdown, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
+  const offset = (point: { offset?: number | undefined }) => (point.offset as number) + bom;
 
   // Line starts, for mapping offsets to lines.
   const lineStarts = [0];
@@ -108,9 +124,18 @@ export function findImageReferences(markdown: string): ImageReference[] {
   const pictures: PictureState[] = [];
 
   const add = (
-    ref: Omit<ImageReference, 'line' | 'column' | 'inPicture' | 'inThemedPicture' | 'ignored'>,
+    ref: Omit<
+      ImageReference,
+      'line' | 'column' | 'inPicture' | 'inThemedPicture' | 'ignored' | 'compactPicture'
+    >,
   ) => {
     const line = lineOf(ref.start);
+    const picture = pictures[pictures.length - 1];
+    let compactPicture: CompactPicture | null = null;
+    if (ref.kind === 'html' && picture?.compact && picture.compact.imgStart === ref.start) {
+      const { start, end, srcset, srcsetStart, srcsetEnd } = picture.compact;
+      compactPicture = { start, end, srcset, srcsetStart, srcsetEnd };
+    }
     const full: ImageReference = {
       ...ref,
       line,
@@ -118,43 +143,44 @@ export function findImageReferences(markdown: string): ImageReference[] {
       inPicture: pictures.length > 0,
       inThemedPicture: false,
       ignored: false,
+      compactPicture,
     };
-    const picture = pictures[pictures.length - 1];
     if (picture) picture.images.push(full);
     references.push(full);
   };
 
   const scanHtml = (start: number, end: number) => {
-    const html = markdown.slice(start, end);
-    for (const m of html.matchAll(TAG)) {
-      const at = start + (m.index as number);
-      if (m[1] !== undefined) {
-        if (/^\s*darkreadme-ignore\s*$/.test(m[1])) ignoreLines.add(lineOf(at + m[0].length - 1));
+    for (const token of tokenizeHtml(markdown, start, end)) {
+      if (token.type === 'comment') {
+        if (/^\s*darkreadme-ignore\s*$/.test(token.body)) ignoreLines.add(lineOf(token.end - 1));
         continue;
       }
-      const closing = m[2] === '/';
-      const name = (m[3] as string).toLowerCase();
-      if (name === 'picture') {
-        if (!closing) pictures.push({ themed: false, images: [] });
+      if (token.type !== 'tag') continue;
+      if (token.name === 'picture') {
+        if (!token.closing)
+          pictures.push({
+            themed: false,
+            images: [],
+            compact: matchCompactPicture(markdown, token.start),
+          });
         else {
           const done = pictures.pop();
           if (done?.themed) for (const image of done.images) image.inThemedPicture = true;
         }
-      } else if (!closing && name === 'source') {
-        const media = parseAttributes(m[4] ?? '').get('media') ?? '';
+      } else if (!token.closing && token.name === 'source') {
+        const media = attribute(token, 'media')?.value ?? '';
         const picture = pictures[pictures.length - 1];
         if (picture && /prefers-color-scheme/i.test(media)) picture.themed = true;
-      } else if (!closing && name === 'img') {
-        const attrs = parseAttributes(m[4] ?? '');
-        const src = attrs.get('src');
+      } else if (!token.closing && token.name === 'img') {
+        const src = attribute(token, 'src');
         if (src === undefined) continue;
         add({
           kind: 'html',
-          src: src.trim(),
-          alt: attrs.get('alt') ?? '',
-          title: attrs.get('title') ?? null,
-          start: at,
-          end: at + m[0].length,
+          src: src.value.trim(),
+          alt: attribute(token, 'alt')?.value ?? '',
+          title: attribute(token, 'title')?.value ?? null,
+          start: token.start,
+          end: token.end,
           definition: null,
         });
       }
@@ -164,15 +190,15 @@ export function findImageReferences(markdown: string): ImageReference[] {
   const visit = (node: Nodes) => {
     const position = node.position;
     if (node.type === 'html' && position) {
-      scanHtml(position.start.offset as number, position.end.offset as number);
+      scanHtml(offset(position.start), offset(position.end));
     } else if (node.type === 'image' && position) {
       add({
         kind: 'markdown',
         src: node.url,
         alt: node.alt ?? '',
         title: node.title ?? null,
-        start: position.start.offset as number,
-        end: position.end.offset as number,
+        start: offset(position.start),
+        end: offset(position.end),
         definition: null,
       });
     } else if (node.type === 'imageReference' && position) {
@@ -183,11 +209,11 @@ export function findImageReferences(markdown: string): ImageReference[] {
           src: definition.url,
           alt: node.alt ?? '',
           title: definition.title ?? null,
-          start: position.start.offset as number,
-          end: position.end.offset as number,
+          start: offset(position.start),
+          end: offset(position.end),
           definition: {
-            start: definition.position.start.offset as number,
-            end: definition.position.end.offset as number,
+            start: offset(definition.position.start),
+            end: offset(definition.position.end),
           },
         });
       }
