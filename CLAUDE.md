@@ -36,7 +36,10 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `npm test` — run the vitest suite (`test/**/*.test.ts`); no build needed.
 - `npm run lint` — ESLint plus a Prettier check. `npm run format` fixes formatting.
 - `npm run typecheck` — type-check `src/` and `test/` without emitting.
-- `node dist/cli.js [paths...]` — run the CLI after a build (dry run only for now).
+- `node dist/cli.js [paths...]` — run the CLI after a build: dry run by default;
+  `--write` generates variants and rewrites Markdown, `--check` exits 1 when
+  something is out of date, `--no-rewrite` and `--refresh` as in `--help`.
+  Never run `--write` on this repository or on `corpus/` itself.
 - `npm run fixtures` — regenerate `fixtures/` (only when a fixture changes; output
   depends on the fonts of the machine, so commit the result).
 - `npm run corpus` — download the local-only evaluation corpus into `corpus/`
@@ -45,6 +48,10 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `npm run review -- <round> [<previous round>]` — build contact sheets, zoom
   sheets, `results.json` and `summary.md` under `notes/review/<round>/` from
   `fixtures/` and `corpus/` (default: `round-2a round-1`).
+- `npm run write-corpus -- [<round>]` — copy every corpus repository to
+  `.tmp/<round>/`, run `--write` twice and `--check`, and write README diffs,
+  `results.json` and `summary.md` under `notes/review/<round>/` (default
+  `round-2b`). The corpus itself is never written to.
 
 ## Layout
 
@@ -63,16 +70,25 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `src/classify/` — `metrics.ts` (pixel measurements, with the region
   analysis for rasters), `decide.ts` (decision rules and thresholds),
   `index.ts` (file-level entry point).
-- `src/discover/` — `markdown.ts` (image references with source offsets),
+- `src/discover/` — `markdown.ts` (image references with source offsets,
+  darkreadme's own `<picture>` shape), `html.ts` (small HTML tag tokenizer),
   `resolve.ts` (src to file, repository root, author-made dark variants).
-- `src/run.ts` — the dry-run pipeline. `src/report.ts`, `src/preview.ts` —
+- `src/write/` — `--write`/`--check`: `manifest.ts` (the generation record
+  `.darkreadme.json`, content hashes, `ENGINE_VERSIONS`: bump it when an
+  engine's output bytes change), `plan.ts` (what to generate and which bytes
+  to replace; shared by dry run, check and write), `rewrite.ts` (URLs,
+  `<picture>` text, offset edits and the re-parse check), `apply.ts`
+  (carrying out a plan), `fs.ts` (atomic writes inside the repository),
+  `index.ts` (`execute`: the whole pipeline for every mode).
+- `src/run.ts` — discovery and classification of every reference (the report). `src/report.ts`, `src/preview.ts` —
   text/JSON report and the HTML preview. `src/cli.ts` — the command line.
   `src/index.ts` — the programmatic API. `src/glob.ts`, `src/convert.ts`,
   `src/types.ts` — small shared pieces.
 - `test/` — vitest suites, one per area (`fixtures-kept.test.ts` checks kept
   regions pixel by pixel on fixture files; its rectangles follow the geometry
-  in `scripts/make-fixtures.mjs`). `fixtures/` — synthetic evaluation images
+  in `scripts/make-fixtures.mjs`; `write.test.ts` runs `--write`/`--check` on
+  throwaway repositories). `fixtures/` — synthetic evaluation images
   and `expected.json`, the verdict every fixture must get.
-- `scripts/` — `make-fixtures.mjs`, `fetch-corpus.mjs`, `review-sheets.mjs`
-  (development tools; they import from `dist/`).
-- `corpus/` and `notes/` are git-ignored and local-only.
+- `scripts/` — `make-fixtures.mjs`, `fetch-corpus.mjs`, `review-sheets.mjs`,
+  `write-corpus.mjs` (development tools; they import from `dist/`).
+- `corpus/`, `notes/` and `.tmp/` are git-ignored and local-only.
