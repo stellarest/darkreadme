@@ -1,0 +1,910 @@
+/**
+ * Region analysis for the selective raster transform (SPEC 4.3, "Kept
+ * regions" and "Shadows").
+ *
+ * The base color mapping turns paper dark and ink light. Some content must not
+ * go through it at all, because it already works on a dark page and whatever
+ * sits on top of it relies on it staying as it is:
+ *
+ * - vivid light fills (chips, highlighter bars, colored boxes, logo marks)
+ *   together with what they enclose;
+ * - picture-like regions (photos, shaded clip art, mascots, thumbnails).
+ *
+ * The analysis works on the full-resolution pixels and produces a plan: which
+ * pixels are frozen, and explicit output colors for the few pixels that need
+ * more than the base mapping (the fringe of a kept region, shadows).
+ *
+ * Vocabulary used below:
+ *
+ * - ground: the transparent canvas plus flat light areas (paper, pastel
+ *   panels). Ground is what content stands on; it always goes through the
+ *   base mapping.
+ * - solid object: a connected piece of non-ground that survives a
+ *   morphological opening, i.e. is thicker than a line or a text stroke.
+ * - seed: a vivid pixel that is light enough to read on the dark page. A
+ *   weak seed is less vivid; it only counts next to real seeds, so that a
+ *   gradient fill is kept or mapped as a whole.
+ */
+
+import type { BaseMapping } from '../color/base.js';
+import { relativeLuminance8 } from '../color/oklab.js';
+import { depthInside, distanceTo, labelComponents } from './morph.js';
+import type { RgbaImage } from './pixels.js';
+
+export const REGION = {
+  /** Alpha from which a pixel counts as visible content. */
+  visibleAlpha: 128,
+  /** Chroma part (max - min channel, 0..255) from which a color is vivid. */
+  seedChroma: 76,
+  /** ...and from which it still belongs to a vivid fill it is connected to. */
+  seedChromaWeak: 48,
+  /** Contrast against the dark background from which a color reads on it. */
+  readableContrast: 3,
+  /** Smallest channel (0..255) from which a color is light: paper or pastel. */
+  lightMin: 180,
+  /** Largest difference to a neighbor for a pixel to count as flat. */
+  flatTolerance: 8,
+  /** A seed region needs a core this deep (pixels from its edge)... */
+  seedDepth: 3,
+  /** ...and at least this many pixels. */
+  seedArea: 80,
+  /** An enclosed hole is kept when no larger than this share of its region... */
+  holeRatio: 0.6,
+  /** ...and a hole of bare paper inside a picture only up to this share. */
+  paperHoleRatio: 0.15,
+  /**
+   * A hole in a vivid fill needs this much fill around it, as a share of its
+   * own area: a chip carries its text, a thin frame does not own what it frames.
+   */
+  holeSupport: 0.5,
+  /** Ground walled in by content joins it when below this share of the image. */
+  pocketShare: 0.02,
+  /** A picture filling this share of its bounding box is compact (a photo). */
+  pictureCompact: 0.7,
+  /** ...and a rectangle when it lies along this share of every side of the box. */
+  pictureBoxSide: 0.5,
+  /** Smallest solid object that can be a picture. */
+  pictureArea: 256,
+  /** A picture has a point this far from its outline: no text stroke does. */
+  pictureDepth: 8,
+  /** Share of a picture's pixels that differ from a neighbor. */
+  pictureVariation: 0.5,
+  /** Largest share of a picture within reach of its most common color... */
+  pictureNearMode: 0.5,
+  /** ...unless this share of its pixels differs clearly from a neighbor. */
+  pictureTexture: 0.6,
+  /** Ink this close to a kept region may be its outline or shadow. */
+  standaloneDistance: 8,
+  /** Share of a picture's outline with no clear step to the ground around it. */
+  pictureSoftRim: 0.35,
+  /** Width of the band around a kept region whose pixels are unmixed. */
+  fringe: 2,
+} as const;
+
+export interface RegionStats {
+  /** Pixels with alpha >= 128. */
+  visible: number;
+  /** Visible pixels on flat light ground (paper, pastel panels). */
+  paper: number;
+  /** Pixels of kept regions (frozen interior and fringe). */
+  kept: number;
+  /** ...of which in vivid light fills and what they enclose. */
+  keptVivid: number;
+  /** ...of which in picture-like regions. */
+  keptPicture: number;
+  /** Picture-like regions found. */
+  pictures: number;
+  /** Pixels of pictures that do not separate cleanly from the ground. */
+  uncleanPicture: number;
+  /** Mapped (not kept) visible pixels too dark to read on the dark page. */
+  ink: number;
+  /** ...of which in thin structures: lines and text strokes. */
+  inkThin: number;
+  /** ...of which in solid objects that also hold kept or light content. */
+  inkEntangled: number;
+  /** ...of which away from every kept region: content that stands alone. */
+  inkStandalone: number;
+  /** Kept visible pixels too dark to read on the dark page. */
+  keptDim: number;
+  /** Pixels treated as shadow. */
+  shadow: number;
+}
+
+export interface RegionPlan {
+  width: number;
+  height: number;
+  /** 1 where the output pixel must be the input pixel, untouched. */
+  keep: Uint8Array;
+  /** Pixels with an explicit output color (fringe, shadows)... */
+  overrideIndex: Int32Array;
+  /** ...as packed 0xRRGGBB. */
+  overrideColor: Int32Array;
+  overrides: number;
+  stats: RegionStats;
+}
+
+export interface RegionOptions {
+  /** Find and suppress shadows (default true). */
+  shadows?: boolean;
+}
+
+/** Growable list of (pixel index, packed color) pairs. */
+class Overrides {
+  index = new Int32Array(4096);
+  color = new Int32Array(4096);
+  length = 0;
+  push(i: number, packed: number): void {
+    if (this.length === this.index.length) {
+      const index = new Int32Array(this.length * 2);
+      index.set(this.index);
+      this.index = index;
+      const color = new Int32Array(this.length * 2);
+      color.set(this.color);
+      this.color = color;
+    }
+    this.index[this.length] = i;
+    this.color[this.length++] = packed;
+  }
+}
+
+// Per-channel contributions to the WCAG relative luminance of an 8-bit color.
+const LUM_R = new Float32Array(256);
+const LUM_G = new Float32Array(256);
+const LUM_B = new Float32Array(256);
+for (let v = 0; v < 256; v++) {
+  LUM_R[v] = relativeLuminance8(v, 0, 0);
+  LUM_G[v] = relativeLuminance8(0, v, 0);
+  LUM_B[v] = relativeLuminance8(0, 0, v);
+}
+
+const NEIGHBORS = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [-1, 0],
+  [1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+] as const;
+
+/** Radius of the opening that separates solid objects from lines and text. */
+export function objectRadius(width: number, height: number): number {
+  return Math.min(6, Math.max(3, Math.round(Math.sqrt(width * height) / 400)));
+}
+
+export function analyzeRegions(
+  image: RgbaImage,
+  base: BaseMapping,
+  options: RegionOptions = {},
+): RegionPlan {
+  const { data, width, height } = image;
+  const n = width * height;
+  const bgLuminance = relativeLuminance8(base.bg[0], base.bg[1], base.bg[2]);
+  /** Luminance from which a color reads on the dark page. */
+  const readable = REGION.readableContrast * (bgLuminance + 0.05) - 0.05;
+
+  // --- 1. Per-pixel features -------------------------------------------------
+  const visible = new Uint8Array(n);
+  const seed = new Uint8Array(n);
+  const dim = new Uint8Array(n);
+  /** Largest channel difference to a 4-neighbor (visible neighbors only). */
+  const edge = new Uint8Array(n);
+  const light = new Uint8Array(n);
+  /** The same, counting light neighbors only: paper next to ink stays flat. */
+  const lightEdge = new Uint8Array(n);
+  let visibleCount = 0;
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    if ((data[p + 3] as number) < REGION.visibleAlpha) continue;
+    visible[i] = 1;
+    visibleCount++;
+    const r = data[p] as number;
+    const g = data[p + 1] as number;
+    const b = data[p + 2] as number;
+    const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
+    if (mn >= REGION.lightMin) light[i] = 1;
+    const luminance = (LUM_R[r] as number) + (LUM_G[g] as number) + (LUM_B[b] as number);
+    if (luminance < readable) dim[i] = 1;
+    else if (mx - mn >= REGION.seedChroma) seed[i] = 2;
+    else if (mx - mn >= REGION.seedChromaWeak) seed[i] = 1;
+  }
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const i = row + x;
+      if (!visible[i]) continue;
+      const p = i * 4;
+      const r = data[p] as number;
+      const g = data[p + 1] as number;
+      const b = data[p + 2] as number;
+      if (x + 1 < width && visible[i + 1]) {
+        const q = p + 4;
+        let d = Math.abs(r - (data[q] as number));
+        const dg = Math.abs(g - (data[q + 1] as number));
+        const db = Math.abs(b - (data[q + 2] as number));
+        if (dg > d) d = dg;
+        if (db > d) d = db;
+        if (d > (edge[i] as number)) edge[i] = d;
+        if (d > (edge[i + 1] as number)) edge[i + 1] = d;
+        if (light[i] && light[i + 1]) {
+          if (d > (lightEdge[i] as number)) lightEdge[i] = d;
+          if (d > (lightEdge[i + 1] as number)) lightEdge[i + 1] = d;
+        }
+      }
+      if (y + 1 < height && visible[i + width]) {
+        const q = p + width * 4;
+        let d = Math.abs(r - (data[q] as number));
+        const dg = Math.abs(g - (data[q + 1] as number));
+        const db = Math.abs(b - (data[q + 2] as number));
+        if (dg > d) d = dg;
+        if (db > d) d = db;
+        if (d > (edge[i] as number)) edge[i] = d;
+        if (d > (edge[i + width] as number)) edge[i + width] = d;
+        if (light[i] && light[i + width]) {
+          if (d > (lightEdge[i] as number)) lightEdge[i] = d;
+          if (d > (lightEdge[i + width] as number)) lightEdge[i + width] = d;
+        }
+      }
+    }
+  }
+
+  // --- 2. Ground and the paper color ----------------------------------------
+  // Ground: the canvas and everything light. Everything else is `solidMask`.
+  // Light texture (a highlight in a photo, a faint decoration on the paper)
+  // is ground too: a photo gets its highlights back when its shape is closed
+  // below, and a decoration is no reason to freeze anything.
+  const solidMask = new Uint8Array(n);
+  const paperHist = new Uint32Array(32768);
+  let paperCount = 0;
+  let noisy = 0;
+  for (let i = 0; i < n; i++) {
+    if (!visible[i]) continue;
+    if (!light[i]) {
+      solidMask[i] = 1;
+      continue;
+    }
+    if ((lightEdge[i] as number) > REGION.flatTolerance) continue;
+    paperCount++;
+    if (lightEdge[i]) noisy++;
+    const p = i * 4;
+    paperHist[
+      (((data[p] as number) >> 3) << 10) |
+        (((data[p + 1] as number) >> 3) << 5) |
+        ((data[p + 2] as number) >> 3)
+    ]!++;
+  }
+  // Lossy sources carry noise everywhere; "varies" then needs a larger step.
+  const variationMin = paperCount > 0 && noisy / paperCount > 0.2 ? 4 : 1;
+  // The paper: the one flat light color that covers a real share of the image.
+  let paperBin = -1;
+  let paperBinCount = 0;
+  for (let bin = 0; bin < 32768; bin++) {
+    if ((paperHist[bin] as number) > paperBinCount) {
+      paperBinCount = paperHist[bin] as number;
+      paperBin = bin;
+    }
+  }
+  const hasPaper = paperBinCount >= n * 0.1;
+  const paperR = hasPaper ? ((paperBin >> 10) << 3) | 4 : -1000;
+  const paperG = hasPaper ? (((paperBin >> 5) & 31) << 3) | 4 : -1000;
+  const paperB = hasPaper ? ((paperBin & 31) << 3) | 4 : -1000;
+  const isPaper = (i: number): boolean => {
+    const p = i * 4;
+    return (
+      visible[i] === 1 &&
+      Math.abs((data[p] as number) - paperR) <= 12 &&
+      Math.abs((data[p + 1] as number) - paperG) <= 12 &&
+      Math.abs((data[p + 2] as number) - paperB) <= 12
+    );
+  };
+
+  // --- 3. Solid objects: opening of the non-ground --------------------------
+  // Small pockets of ground walled in by content (a monitor's screen inside
+  // its thin bezel) belong to the object around them: without them the thin
+  // wall would not survive the opening and the object would fall apart.
+  const bodyMask = solidMask.slice();
+  {
+    const groundMask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (!solidMask[i]) groundMask[i] = 1;
+    const pockets = labelComponents(groundMask, width, height, 4);
+    const outside = new Uint8Array(pockets.count + 1);
+    for (let x = 0; x < width; x++) {
+      outside[pockets.labels[x] as number] = 1;
+      outside[pockets.labels[(height - 1) * width + x] as number] = 1;
+    }
+    for (let y = 0; y < height; y++) {
+      outside[pockets.labels[y * width] as number] = 1;
+      outside[pockets.labels[y * width + width - 1] as number] = 1;
+    }
+    const limit = n * REGION.pocketShare;
+    for (let i = 0; i < n; i++) {
+      const l = pockets.labels[i] as number;
+      if (l && !outside[l] && (pockets.areas[l] as number) <= limit) bodyMask[i] = 1;
+    }
+  }
+  const radius = objectRadius(width, height);
+  const bodyDepth = depthInside(bodyMask, width, height, radius + 1);
+  // Thickness is judged without the pockets: a bold "o" with its counter
+  // filled in is still only as thick as its stroke.
+  const solidDepth = depthInside(solidMask, width, height, REGION.pictureDepth);
+  const core = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if ((bodyDepth[i] as number) > radius) core[i] = 1;
+  const toCore = distanceTo(core, width, height, radius + 1);
+  const objectMask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (bodyMask[i] && (toCore[i] as number) <= radius) objectMask[i] = 1;
+  const objects = labelComponents(objectMask, width, height, 8);
+
+  // Per-object measurements.
+  const count = objects.count + 1;
+  const oVariation = new Int32Array(count);
+  const oTexture = new Int32Array(count);
+  const oSeed = new Int32Array(count);
+  const textureMin = variationMin + 5;
+  const oDepth = new Uint8Array(count);
+  const oLeft = new Int32Array(count).fill(width);
+  const oRight = new Int32Array(count).fill(-1);
+  const oTop = new Int32Array(count).fill(height);
+  const oBottom = new Int32Array(count).fill(-1);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const i = row + x;
+      const l = objects.labels[i] as number;
+      if (!l) continue;
+      if ((edge[i] as number) >= variationMin) oVariation[l]!++;
+      if ((edge[i] as number) >= textureMin) oTexture[l]!++;
+      if (seed[i] === 2) oSeed[l]!++;
+      if ((solidDepth[i] as number) > (oDepth[l] as number)) oDepth[l] = solidDepth[i] as number;
+      if (x < (oLeft[l] as number)) oLeft[l] = x;
+      if (x > (oRight[l] as number)) oRight[l] = x;
+      if (y < (oTop[l] as number)) oTop[l] = y;
+      oBottom[l] = y;
+    }
+  }
+
+  // Picture candidates need their color concentration: gather their pixels.
+  const candidate = new Uint8Array(count);
+  let candidatePixels = 0;
+  for (let l = 1; l < count; l++) {
+    const area = objects.areas[l] as number;
+    if (
+      area >= REGION.pictureArea &&
+      (oDepth[l] as number) >= REGION.pictureDepth &&
+      (oVariation[l] as number) >= area * REGION.pictureVariation &&
+      // All vivid and readable: a (gradient) fill, handled as one below.
+      (oSeed[l] as number) < area * 0.9
+    ) {
+      candidate[l] = 1;
+      candidatePixels += area;
+    }
+  }
+  const isPicture = new Uint8Array(count);
+  if (candidatePixels > 0) {
+    const start = new Int32Array(count + 1);
+    for (let l = 1; l < count; l++)
+      start[l + 1] = (start[l] as number) + (candidate[l] ? (objects.areas[l] as number) : 0);
+    const fill = start.slice();
+    const order = new Int32Array(candidatePixels);
+    for (let i = 0; i < n; i++) {
+      const l = objects.labels[i] as number;
+      if (l && candidate[l]) order[fill[l]!++] = i;
+    }
+    const hist = new Uint32Array(4096);
+    for (let l = 1; l < count; l++) {
+      if (!candidate[l]) continue;
+      const from = start[l] as number;
+      const to = start[l + 1] as number;
+      hist.fill(0);
+      for (let k = from; k < to; k++) {
+        const p = (order[k] as number) * 4;
+        hist[
+          (((data[p] as number) >> 4) << 8) |
+            (((data[p + 1] as number) >> 4) << 4) |
+            ((data[p + 2] as number) >> 4)
+        ]!++;
+      }
+      let modeBin = 0;
+      for (let bin = 1; bin < 4096; bin++)
+        if ((hist[bin] as number) > (hist[modeBin] as number)) modeBin = bin;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let m = 0;
+      for (let k = from; k < to; k++) {
+        const p = (order[k] as number) * 4;
+        const r = data[p] as number;
+        const g = data[p + 1] as number;
+        const b = data[p + 2] as number;
+        if ((((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)) === modeBin) {
+          sr += r;
+          sg += g;
+          sb += b;
+          m++;
+        }
+      }
+      const mr = sr / m;
+      const mg = sg / m;
+      const mb = sb / m;
+      let near = 0;
+      for (let k = from; k < to; k++) {
+        const p = (order[k] as number) * 4;
+        if (
+          Math.abs((data[p] as number) - mr) <= 20 &&
+          Math.abs((data[p + 1] as number) - mg) <= 20 &&
+          Math.abs((data[p + 2] as number) - mb) <= 20
+        )
+          near++;
+      }
+      if (
+        near < (to - from) * REGION.pictureNearMode ||
+        (oTexture[l] as number) >= (to - from) * REGION.pictureTexture
+      )
+        isPicture[l] = 1;
+    }
+  }
+
+  // --- 4. Kept regions -------------------------------------------------------
+  // kind: 0 none, 1 vivid fill (and what it encloses), 2 picture.
+  const kind = new Uint8Array(n);
+  // 4a. Pictures: the whole solid object. A compact picture (a photo, a
+  // thumbnail) also owns the light areas along its outline: white water at
+  // the edge of a photo is part of the photo, not paper. Its shape is closed
+  // to everything that lies between two of its pixels in a row or a column.
+  for (let i = 0; i < n; i++) {
+    const l = objects.labels[i] as number;
+    if (l && isPicture[l]) kind[i] = 2;
+  }
+  for (let l = 1; l < count; l++) {
+    if (!isPicture[l]) continue;
+    const left = oLeft[l] as number;
+    const top = oTop[l] as number;
+    const w = (oRight[l] as number) - left + 1;
+    const h = (oBottom[l] as number) - top + 1;
+    if ((objects.areas[l] as number) < w * h * REGION.pictureCompact) continue;
+    const rowMin = new Int32Array(h).fill(w);
+    const rowMax = new Int32Array(h).fill(-1);
+    const colMin = new Int32Array(w).fill(h);
+    const colMax = new Int32Array(w).fill(-1);
+    for (let y = 0; y < h; y++) {
+      const row = (top + y) * width + left;
+      for (let x = 0; x < w; x++) {
+        if ((objects.labels[row + x] as number) !== l) continue;
+        if (x < (rowMin[y] as number)) rowMin[y] = x;
+        rowMax[y] = x;
+        if (y < (colMin[x] as number)) colMin[x] = y;
+        colMax[x] = y;
+      }
+    }
+    // A picture that lies along most of every side of its bounding box is a
+    // rectangle (a photo): it owns the whole box, light corners included.
+    let onTop = 0;
+    let onBottom = 0;
+    let onLeft = 0;
+    let onRight = 0;
+    for (let x = 0; x < w; x++) {
+      if ((colMin[x] as number) <= 1) onTop++;
+      if ((colMax[x] as number) >= h - 2) onBottom++;
+    }
+    for (let y = 0; y < h; y++) {
+      if ((rowMin[y] as number) <= 1) onLeft++;
+      if ((rowMax[y] as number) >= w - 2) onRight++;
+    }
+    const box =
+      Math.min(onTop, onBottom) >= w * REGION.pictureBoxSide &&
+      Math.min(onLeft, onRight) >= h * REGION.pictureBoxSide;
+    for (let y = 0; y < h; y++) {
+      const row = (top + y) * width + left;
+      for (let x = 0; x < w; x++) {
+        if (
+          box ||
+          (x >= (rowMin[y] as number) && x <= (rowMax[y] as number)) ||
+          (y >= (colMin[x] as number) && y <= (colMax[x] as number))
+        )
+          kind[row + x] = 2;
+      }
+    }
+  }
+  // 4b. Vivid light fills: seed regions with a real core. Weaker pixels that
+  // continue such a fill smoothly (the pale end of a gradient) come along, so
+  // a gradient fill is not cut in two; a hard step ends the fill.
+  const seedStrong = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (seed[i] === 2 && !kind[i]) seedStrong[i] = 1;
+  const seedDepth = depthInside(seedStrong, width, height, REGION.seedDepth);
+  const seeds = labelComponents(seedStrong, width, height, 8);
+  const seedThick = new Uint8Array(seeds.count + 1);
+  for (let i = 0; i < n; i++) {
+    const l = seeds.labels[i] as number;
+    if (l && (seedDepth[i] as number) >= REGION.seedDepth) seedThick[l] = 1;
+  }
+  {
+    let queue = new Int32Array(1024);
+    let tail = 0;
+    const push = (i: number) => {
+      if (tail === queue.length) {
+        const grown = new Int32Array(queue.length * 2);
+        grown.set(queue);
+        queue = grown;
+      }
+      queue[tail++] = i;
+    };
+    for (let i = 0; i < n; i++) {
+      const l = seeds.labels[i] as number;
+      if (!l || !seedThick[l] || (seeds.areas[l] as number) < REGION.seedArea) continue;
+      kind[i] = 1;
+      push(i);
+    }
+    const grow = (from: number, to: number) => {
+      if (seed[to] !== 1 || kind[to]) return;
+      const p = from * 4;
+      const q = to * 4;
+      if (
+        Math.abs((data[p] as number) - (data[q] as number)) > REGION.flatTolerance ||
+        Math.abs((data[p + 1] as number) - (data[q + 1] as number)) > REGION.flatTolerance ||
+        Math.abs((data[p + 2] as number) - (data[q + 2] as number)) > REGION.flatTolerance
+      )
+        return;
+      kind[to] = 1;
+      push(to);
+    };
+    for (let head = 0; head < tail; head++) {
+      const i = queue[head] as number;
+      const x = i % width;
+      if (x > 0) grow(i, i - 1);
+      if (x + 1 < width) grow(i, i + 1);
+      if (i >= width) grow(i, i - width);
+      if (i + width < n) grow(i, i + width);
+    }
+  }
+
+  // 4c. Enclosed content: holes of the kept mask, size-limited. A hole that is
+  // nothing but paper is see-through (the counter of a letter, the middle of
+  // a ring): a fill lets it through, a picture keeps it only when it is small.
+  {
+    const keptRegions = labelComponents(kind, width, height, 8);
+    const open = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (!kind[i]) open[i] = 1;
+    const holes = labelComponents(open, width, height, 4);
+    const hCount = holes.count + 1;
+    const touchesEdge = new Uint8Array(hCount);
+    const owner = new Int32Array(hCount);
+    const seeThrough = new Int32Array(hCount);
+    const hLeft = new Int32Array(hCount).fill(width);
+    const hRight = new Int32Array(hCount).fill(-1);
+    const hTop = new Int32Array(hCount).fill(height);
+    const hBottom = new Int32Array(hCount).fill(-1);
+    // Summed-area table of the kept mask, to count the fill around a hole.
+    const sw = width + 1;
+    const sat = new Int32Array(sw * (height + 1));
+    for (let y = 0; y < height; y++) {
+      let run = 0;
+      for (let x = 0; x < width; x++) {
+        if (kind[y * width + x]) run++;
+        sat[(y + 1) * sw + x + 1] = (sat[y * sw + x + 1] as number) + run;
+      }
+    }
+    const keptIn = (x0: number, y0: number, x1: number, y1: number): number =>
+      (sat[y1 * sw + x1] as number) -
+      (sat[y0 * sw + x1] as number) -
+      (sat[y1 * sw + x0] as number) +
+      (sat[y0 * sw + x0] as number);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      const edgeRow = y === 0 || y === height - 1;
+      for (let x = 0; x < width; x++) {
+        const i = row + x;
+        const l = holes.labels[i] as number;
+        if (!l) continue;
+        if (edgeRow || x === 0 || x === width - 1) touchesEdge[l] = 1;
+        if (!visible[i] || (hasPaper && isPaper(i))) seeThrough[l]!++;
+        if (x < (hLeft[l] as number)) hLeft[l] = x;
+        if (x > (hRight[l] as number)) hRight[l] = x;
+        if (y < (hTop[l] as number)) hTop[l] = y;
+        hBottom[l] = y;
+        if (!owner[l]) {
+          if (x > 0 && kind[i - 1]) owner[l] = keptRegions.labels[i - 1] as number;
+          else if (x + 1 < width && kind[i + 1]) owner[l] = keptRegions.labels[i + 1] as number;
+          else if (y > 0 && kind[i - width]) owner[l] = keptRegions.labels[i - width] as number;
+          else if (y + 1 < height && kind[i + width])
+            owner[l] = keptRegions.labels[i + width] as number;
+        }
+      }
+    }
+    const ownerKind = new Uint8Array(keptRegions.count + 1);
+    for (let i = 0; i < n; i++) {
+      const l = keptRegions.labels[i] as number;
+      if (l && !ownerKind[l]) ownerKind[l] = kind[i] as number;
+    }
+    const fillAs = new Uint8Array(hCount);
+    for (let l = 1; l < hCount; l++) {
+      if (touchesEdge[l] || !owner[l]) continue;
+      const area = holes.areas[l] as number;
+      const ownerArea = keptRegions.areas[owner[l] as number] as number;
+      const k = ownerKind[owner[l] as number] as number;
+      const paperOnly = (seeThrough[l] as number) >= area * 0.9;
+      if (paperOnly && k === 1) continue;
+      if (area > ownerArea * (paperOnly ? REGION.paperHoleRatio : REGION.holeRatio)) continue;
+      if (k === 1) {
+        const bw = (hRight[l] as number) - (hLeft[l] as number) + 1;
+        const bh = (hBottom[l] as number) - (hTop[l] as number) + 1;
+        const margin = Math.max(8, Math.round(Math.min(bw, bh) / 2));
+        const around = keptIn(
+          Math.max(0, (hLeft[l] as number) - margin),
+          Math.max(0, (hTop[l] as number) - margin),
+          Math.min(width, (hRight[l] as number) + 1 + margin),
+          Math.min(height, (hBottom[l] as number) + 1 + margin),
+        );
+        if (around < area * REGION.holeSupport) continue;
+      }
+      fillAs[l] = k;
+    }
+    for (let i = 0; i < n; i++) {
+      const l = holes.labels[i] as number;
+      if (l && fillAs[l]) kind[i] = fillAs[l] as number;
+    }
+  }
+
+  // --- 5. Picture cleanliness ------------------------------------------------
+  // A picture separates cleanly when it does not run off the image and its
+  // outline is a clear step against the ground around it. A soft outline
+  // (feathered edge, light sky melting into the paper) means the boundary is a
+  // guess, and a wrong guess would transform part of the picture.
+  const keptMask = new Uint8Array(n);
+  const pictureMask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (kind[i]) keptMask[i] = 1;
+    if (kind[i] === 2) pictureMask[i] = 1;
+  }
+  const depth = depthInside(keptMask, width, height, REGION.fringe + 2);
+  const away = distanceTo(keptMask, width, height, REGION.standaloneDistance + 1);
+
+  /** Walk from i toward larger `field` values; return the pixel reached. */
+  const climb = (i: number, field: Uint8Array, target: number): number => {
+    let at = i;
+    for (let step = 0; step < 6 && (field[at] as number) < target; step++) {
+      const x = at % width;
+      const y = (at - x) / width;
+      let best = at;
+      let bestValue = field[at] as number;
+      for (const [dx, dy] of NEIGHBORS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const j = ny * width + nx;
+        if ((field[j] as number) > bestValue) {
+          bestValue = field[j] as number;
+          best = j;
+        }
+      }
+      if (best === at) break;
+      at = best;
+    }
+    return at;
+  };
+
+  const colorStep = (i: number, j: number): number => {
+    const p = i * 4;
+    const q = j * 4;
+    return Math.max(
+      Math.abs((data[p] as number) - (data[q] as number)),
+      Math.abs((data[p + 1] as number) - (data[q + 1] as number)),
+      Math.abs((data[p + 2] as number) - (data[q + 2] as number)),
+    );
+  };
+  const pictureRegions = labelComponents(pictureMask, width, height, 8);
+  const pCount = pictureRegions.count + 1;
+  const pBorder = new Uint8Array(pCount);
+  const rimTotal = new Int32Array(pCount);
+  const rimSoft = new Int32Array(pCount);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const edgeRow = y === 0 || y === height - 1;
+    for (let x = 0; x < width; x++) {
+      const i = row + x;
+      const l = pictureRegions.labels[i] as number;
+      if (!l) continue;
+      if (edgeRow || x === 0 || x === width - 1) pBorder[l] = 1;
+      if ((depth[i] as number) !== 1) continue;
+      rimTotal[l]!++;
+      // An opaque ground neighbor to compare against.
+      let ground = -1;
+      for (const [dx, dy] of NEIGHBORS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const j = ny * width + nx;
+        if (!keptMask[j] && visible[j] && !solidMask[j]) {
+          ground = j;
+          break;
+        }
+      }
+      if (ground < 0) continue;
+      // Soft: no visible step at all, or one that builds up slowly (a
+      // feathered edge) instead of within the two pixels next to the outline.
+      const near = colorStep(climb(i, depth, 2), climb(ground, away, 2));
+      const far = colorStep(climb(i, depth, 4), climb(ground, away, 4));
+      if (far < 16 || near < far * 0.5) rimSoft[l]!++;
+    }
+  }
+  let pictures = 0;
+  let uncleanPicture = 0;
+  for (let l = 1; l < pCount; l++) {
+    pictures++;
+    if (pBorder[l] || (rimSoft[l] as number) > (rimTotal[l] as number) * REGION.pictureSoftRim)
+      uncleanPicture += pictureRegions.areas[l] as number;
+  }
+
+  // --- 6. The plan: frozen pixels and the fringe ------------------------------
+  const keep = new Uint8Array(n);
+  const overrides = new Overrides();
+  const packed = (i: number): number => {
+    const p = i * 4;
+    return base.packed(data[p] as number, data[p + 1] as number, data[p + 2] as number);
+  };
+  for (let i = 0; i < n; i++) {
+    const inside = depth[i] as number;
+    if (inside > REGION.fringe) {
+      keep[i] = 1;
+      continue;
+    }
+    const outside = away[i] as number;
+    if (inside === 0 && outside > REGION.fringe) continue;
+    if (!visible[i]) {
+      // A faint anti-aliasing pixel on the canvas next to a kept region keeps
+      // the color of the region it belongs to.
+      if (inside === 0 && (data[i * 4 + 3] as number) > 0) keep[i] = 1;
+      continue;
+    }
+    // Fringe pixel, on either side of the outline. It is a blend of the fill
+    // F inside and whatever G lies outside: p = a*F + (1-a)*G. What it should
+    // become is the same blend of the kept fill and the mapped outside:
+    // a*F + (1-a)*base(G) = p + (1-a)*(base(G) - G).
+    let boundaryIn = i;
+    let boundaryOut = i;
+    if (inside === 0) boundaryIn = climbDown(i, away, width, height);
+    else boundaryOut = climbDown(i, depth, width, height);
+    const fAt = climb(boundaryIn, depth, REGION.fringe + 1);
+    const gAt = climb(boundaryOut, away, REGION.fringe + 1);
+    const insideKept = inside > 0;
+    const fallback = () => {
+      if (insideKept) keep[i] = 1;
+    };
+    if ((depth[fAt] as number) <= REGION.fringe || (away[gAt] as number) <= REGION.fringe) {
+      fallback();
+      continue;
+    }
+    if (!visible[gAt]) {
+      fallback();
+      continue;
+    }
+    const p = i * 4;
+    const f = fAt * 4;
+    const g = gAt * 4;
+    const pr = data[p] as number;
+    const pg = data[p + 1] as number;
+    const pb = data[p + 2] as number;
+    const gr = data[g] as number;
+    const gg = data[g + 1] as number;
+    const gb = data[g + 2] as number;
+    const fr = (data[f] as number) - gr;
+    const fg = (data[f + 1] as number) - gg;
+    const fb = (data[f + 2] as number) - gb;
+    const span = fr * fr + fg * fg + fb * fb;
+    const picture = (insideKept ? kind[i] : kind[boundaryIn]) === 2;
+    if (
+      span < 40 * 40 ||
+      // A light pixel inside a picture is the picture's own (a highlight at
+      // its edge), not a blend: blended edge pixels are never light.
+      (picture && insideKept && light[i]) ||
+      // The fill's own color, give or take a gradient: not a blend.
+      (insideKept &&
+        Math.abs(pr - gr - fr) <= REGION.flatTolerance &&
+        Math.abs(pg - gg - fg) <= REGION.flatTolerance &&
+        Math.abs(pb - gb - fb) <= REGION.flatTolerance)
+    ) {
+      fallback();
+      continue;
+    }
+    const a = ((pr - gr) * fr + (pg - gg) * fg + (pb - gb) * fb) / span;
+    const residual = Math.max(
+      Math.abs(pr - gr - a * fr),
+      Math.abs(pg - gg - a * fg),
+      Math.abs(pb - gb - a * fb),
+    );
+    // A picture's own texture is not a blend: only touch a pixel of a picture
+    // when it is mostly ground.
+    if (residual > 24 || a >= (picture ? 0.6 : 0.97)) {
+      fallback();
+      continue;
+    }
+    if (picture && !insideKept) continue;
+    const share = 1 - Math.max(0, a);
+    const mapped = base.packed(gr, gg, gb);
+    const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+    const out =
+      (clamp(pr + share * ((mapped >> 16) - gr)) << 16) |
+      (clamp(pg + share * (((mapped >> 8) & 255) - gg)) << 8) |
+      clamp(pb + share * ((mapped & 255) - gb));
+    if (out !== packed(i)) overrides.push(i, out);
+  }
+
+  // --- 7. Statistics for the classifier ---------------------------------------
+  // Solid objects that hold both kept content and mapped dark content.
+  const oKept = new Int32Array(count);
+  for (let i = 0; i < n; i++) {
+    const l = objects.labels[i] as number;
+    if (l && kind[i]) oKept[l]!++;
+  }
+  const stats: RegionStats = {
+    visible: visibleCount,
+    paper: 0,
+    kept: 0,
+    keptVivid: 0,
+    keptPicture: 0,
+    pictures,
+    uncleanPicture,
+    ink: 0,
+    inkThin: 0,
+    inkEntangled: 0,
+    inkStandalone: 0,
+    keptDim: 0,
+    shadow: 0,
+  };
+  for (let i = 0; i < n; i++) {
+    if (!visible[i]) continue;
+    const k = kind[i] as number;
+    if (k) {
+      stats.kept++;
+      if (k === 1) stats.keptVivid++;
+      else stats.keptPicture++;
+      if (dim[i]) stats.keptDim++;
+      continue;
+    }
+    if (!solidMask[i]) {
+      stats.paper++;
+      continue;
+    }
+    if (!dim[i]) continue;
+    stats.ink++;
+    const l = objects.labels[i] as number;
+    const entangled = l !== 0 && (oKept[l] as number) >= (objects.areas[l] as number) * 0.1;
+    if (!l) stats.inkThin++;
+    else if (entangled) stats.inkEntangled++;
+    if (!entangled && (away[i] as number) > REGION.standaloneDistance) stats.inkStandalone++;
+  }
+  void options;
+
+  return {
+    width,
+    height,
+    keep,
+    overrideIndex: overrides.index,
+    overrideColor: overrides.color,
+    overrides: overrides.length,
+    stats,
+  };
+}
+
+/** Walk from i toward smaller `field` values until it reaches zero. */
+function climbDown(i: number, field: Uint8Array, width: number, height: number): number {
+  let at = i;
+  for (let step = 0; step < 6 && (field[at] as number) > 0; step++) {
+    const x = at % width;
+    const y = (at - x) / width;
+    let best = at;
+    let bestValue = field[at] as number;
+    for (const [dx, dy] of NEIGHBORS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const j = ny * width + nx;
+      if ((field[j] as number) < bestValue) {
+        bestValue = field[j] as number;
+        best = j;
+      }
+    }
+    if (best === at) break;
+    at = best;
+  }
+  return at;
+}

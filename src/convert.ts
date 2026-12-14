@@ -1,7 +1,7 @@
 /** Produce the dark variant of one image, raster or SVG. */
 
 import type { DarkTransform } from './color/transform.js';
-import { transformRaster } from './raster/transform.js';
+import { transformRaster, type RasterOptions } from './raster/transform.js';
 import { looksLikeSvg, transformSvg } from './svg/transform.js';
 
 export interface ConvertedImage {
@@ -27,6 +27,7 @@ export const MIME_TYPES: Record<string, string> = {
 export async function convertImage(
   input: Buffer,
   transform: DarkTransform,
+  raster: RasterOptions = {},
 ): Promise<ConvertedImage> {
   if (looksLikeSvg(input.subarray(0, 4096).toString('utf8'))) {
     return {
@@ -34,6 +35,6 @@ export async function convertImage(
       format: 'svg',
     };
   }
-  const out = await transformRaster(input, transform);
+  const out = await transformRaster(input, transform, raster);
   return { data: out.data, format: out.format };
 }

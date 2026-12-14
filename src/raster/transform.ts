@@ -4,9 +4,11 @@
  */
 
 import sharp from 'sharp';
+import { createBaseMapping, type BaseMapping } from '../color/base.js';
 import type { DarkTransform } from '../color/transform.js';
 import { decodeRgba, type RgbaImage } from './pixels.js';
 import { probeRaster, type RasterInfo } from './probe.js';
+import { analyzeRegions, type RegionPlan } from './regions.js';
 
 export const RASTER_OUTPUT_FORMATS = ['png', 'jpeg', 'webp'] as const;
 export type RasterOutputFormat = (typeof RASTER_OUTPUT_FORMATS)[number];
@@ -49,6 +51,50 @@ export function transformPixels(image: RgbaImage, transform: DarkTransform): voi
     data[i + 1] = (out >> 8) & 255;
     data[i + 2] = out & 255;
   }
+}
+
+/**
+ * The selective (v2) transform, in place: frozen pixels are not touched,
+ * everything else goes through the base mapping, and the pixels the plan
+ * names explicitly (fringes, shadows) get the plan's color. Alpha is never
+ * written. Returns the plan that was applied.
+ */
+export function transformPixelsSelective(
+  image: RgbaImage,
+  base: BaseMapping,
+  plan: RegionPlan = analyzeRegions(image, base),
+): RegionPlan {
+  const { data } = image;
+  const { keep } = plan;
+  // Direct-mapped cache: flat graphics repeat a handful of colors.
+  const keys = new Int32Array(8192).fill(-1);
+  const values = new Int32Array(8192);
+  for (let i = 0, p = 0; p < data.length; i++, p += 4) {
+    if (keep[i]) continue;
+    const r = data[p] as number;
+    const g = data[p + 1] as number;
+    const b = data[p + 2] as number;
+    const key = (r << 16) | (g << 8) | b;
+    const slot = (key ^ (key >> 11) ^ (key >> 5)) & 8191;
+    let out: number;
+    if (keys[slot] === key) out = values[slot] as number;
+    else {
+      out = base.packed(r, g, b);
+      keys[slot] = key;
+      values[slot] = out;
+    }
+    data[p] = out >> 16;
+    data[p + 1] = (out >> 8) & 255;
+    data[p + 2] = out & 255;
+  }
+  for (let k = 0; k < plan.overrides; k++) {
+    const p = (plan.overrideIndex[k] as number) * 4;
+    const out = plan.overrideColor[k] as number;
+    data[p] = out >> 16;
+    data[p + 1] = (out >> 8) & 255;
+    data[p + 2] = out & 255;
+  }
+  return plan;
 }
 
 function countColors(data: Buffer, limit: number): number {
@@ -130,6 +176,16 @@ async function encode(image: RgbaImage, info: RasterInfo, sourceBytes: number): 
   }
 }
 
+export interface RasterOptions {
+  /**
+   * `selective` (default): the v2 engine, base mapping plus kept regions.
+   * `uniform`: the v1 engine, every pixel through the v1 color function.
+   */
+  engine?: 'selective' | 'uniform';
+  /** Selective engine: find and suppress shadows (default true). */
+  shadows?: boolean;
+}
+
 /**
  * Produce the dark variant of a PNG, JPEG or static WebP file.
  * Throws UnsupportedImageError for animated or other-format inputs.
@@ -137,6 +193,7 @@ async function encode(image: RgbaImage, info: RasterInfo, sourceBytes: number): 
 export async function transformRaster(
   input: Buffer,
   transform: DarkTransform,
+  options: RasterOptions = {},
 ): Promise<RasterResult> {
   const info = await probeRaster(input);
   if (!(RASTER_OUTPUT_FORMATS as readonly string[]).includes(info.format)) {
@@ -144,7 +201,15 @@ export async function transformRaster(
   }
   if (info.animated) throw new UnsupportedImageError('animated images are not supported');
   const image = await decodeRgba(input);
-  transformPixels(image, transform);
+  if (options.engine === 'uniform') transformPixels(image, transform);
+  else {
+    const base = createBaseMapping({ bg: transform.options.bg, fg: transform.options.fg });
+    transformPixelsSelective(
+      image,
+      base,
+      analyzeRegions(image, base, { shadows: options.shadows ?? true }),
+    );
+  }
   const data = await encode(image, info, input.length);
   return {
     data,

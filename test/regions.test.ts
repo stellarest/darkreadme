@@ -1,0 +1,292 @@
+import { describe, expect, it } from 'vitest';
+import { createBaseMapping } from '../src/color/base.js';
+import type { RgbaImage } from '../src/raster/pixels.js';
+import { analyzeRegions } from '../src/raster/regions.js';
+import { transformPixelsSelective } from '../src/raster/transform.js';
+
+type Rgb = readonly [number, number, number];
+
+const WHITE: Rgb = [255, 255, 255];
+const INK: Rgb = [20, 20, 20];
+const CHIP: Rgb = [255, 200, 40];
+const base = createBaseMapping();
+
+function canvas(width: number, height: number, color: Rgb | null = WHITE): RgbaImage {
+  const data = Buffer.alloc(width * height * 4);
+  if (color) {
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = color[0];
+      data[i + 1] = color[1];
+      data[i + 2] = color[2];
+      data[i + 3] = 255;
+    }
+  }
+  return { data, width, height };
+}
+
+function rect(image: RgbaImage, x: number, y: number, w: number, h: number, color: Rgb): void {
+  for (let yy = y; yy < y + h; yy++) {
+    for (let xx = x; xx < x + w; xx++) {
+      const p = (yy * image.width + xx) * 4;
+      image.data[p] = color[0];
+      image.data[p + 1] = color[1];
+      image.data[p + 2] = color[2];
+      image.data[p + 3] = 255;
+    }
+  }
+}
+
+/** A frame of the given stroke width whose outer edge is the given box. */
+function frame(
+  image: RgbaImage,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  stroke: number,
+  color: Rgb,
+): void {
+  rect(image, x, y, w, stroke, color);
+  rect(image, x, y + h - stroke, w, stroke, color);
+  rect(image, x, y, stroke, h, color);
+  rect(image, x + w - stroke, y, stroke, h, color);
+}
+
+/** Deterministic photographic texture: gradients plus noise, never light. */
+function photo(image: RgbaImage, x: number, y: number, w: number, h: number): void {
+  for (let yy = 0; yy < h; yy++) {
+    for (let xx = 0; xx < w; xx++) {
+      const noise = Math.imul(xx * 374761393 + yy * 668265263, 1274126177) >>> 24;
+      const p = ((y + yy) * image.width + x + xx) * 4;
+      image.data[p] = 40 + Math.round((xx * 150) / w) + (noise % 40);
+      image.data[p + 1] = 60 + Math.round((yy * 100) / h) + ((noise >> 2) % 30);
+      image.data[p + 2] = 90 + ((noise >> 3) % 50);
+      image.data[p + 3] = 255;
+    }
+  }
+}
+
+function pixel(image: RgbaImage, x: number, y: number): number[] {
+  const p = (y * image.width + x) * 4;
+  return [...image.data.subarray(p, p + 3)];
+}
+
+/** Run the selective transform on a copy; return the output and the plan. */
+function run(image: RgbaImage) {
+  const out: RgbaImage = { ...image, data: Buffer.from(image.data) };
+  const plan = transformPixelsSelective(out, base, analyzeRegions(out, base));
+  return { out, plan };
+}
+
+/** Whether a box of the output is byte-for-byte the input. */
+function identical(a: RgbaImage, b: RgbaImage, x: number, y: number, w: number, h: number) {
+  for (let yy = y; yy < y + h; yy++) {
+    const from = (yy * a.width + x) * 4;
+    const to = from + w * 4;
+    if (!a.data.subarray(from, to).equals(b.data.subarray(from, to))) return false;
+  }
+  return true;
+}
+
+describe('kept regions: vivid light fills', () => {
+  it('keeps a chip and the text on it pixel-identical; paper and outside text are mapped', () => {
+    const image = canvas(200, 120);
+    rect(image, 30, 30, 100, 40, CHIP);
+    // "Text" on the chip and outside it.
+    for (let k = 0; k < 6; k++) rect(image, 40 + k * 12, 42, 6, 14, INK);
+    for (let k = 0; k < 6; k++) rect(image, 40 + k * 12, 90, 6, 14, INK);
+    const { out, plan } = run(image);
+    expect(identical(image, out, 30, 30, 100, 40)).toBe(true);
+    expect(pixel(out, 5, 5)).toEqual([...base.bg]);
+    expect(pixel(out, 42, 95)).toEqual(base.rgb8(...INK));
+    expect(plan.stats.keptVivid).toBe(100 * 40);
+    expect(plan.stats.pictures).toBe(0);
+    // Dark text on the chip counts as kept, the text below as standalone ink.
+    expect(plan.stats.keptDim).toBe(6 * 6 * 14);
+    expect(plan.stats.inkStandalone).toBe(6 * 6 * 14);
+  });
+
+  it('keeps a white face enclosed by a vivid mark (hole fill)', () => {
+    const image = canvas(160, 160, null);
+    rect(image, 30, 30, 100, 100, [40, 120, 230]);
+    rect(image, 60, 60, 40, 40, WHITE);
+    const { out } = run(image);
+    expect(identical(image, out, 30, 30, 100, 100)).toBe(true);
+  });
+
+  it('does not let a frame freeze what it frames, thin or thick', () => {
+    for (const stroke of [2, 6]) {
+      const image = canvas(300, 200);
+      frame(image, 10, 10, 280, 180, stroke, [230, 40, 40]);
+      rect(image, 60, 60, 80, 30, [225, 235, 250]);
+      for (let k = 0; k < 8; k++) rect(image, 60 + k * 12, 120, 6, 14, INK);
+      const { out, plan } = run(image);
+      // The pastel panel inside the frame becomes a dark tint, the text light.
+      expect(pixel(out, 100, 75)).toEqual(base.rgb8(225, 235, 250));
+      expect(pixel(out, 62, 125)).toEqual(base.rgb8(...INK));
+      expect(pixel(out, 200, 100)).toEqual([...base.bg]);
+      // Nothing but (at most) the frame itself is kept.
+      expect(plan.stats.kept).toBeLessThanOrEqual(2 * stroke * (280 + 180));
+    }
+  });
+
+  it('does not keep thin vivid lines or small vivid marks', () => {
+    const image = canvas(200, 100);
+    rect(image, 10, 20, 180, 2, [255, 120, 0]);
+    rect(image, 20, 60, 5, 5, [255, 120, 0]);
+    const { plan } = run(image);
+    expect(plan.stats.kept).toBe(0);
+  });
+
+  it('maps a pastel box to a dark tint', () => {
+    const image = canvas(200, 120);
+    rect(image, 30, 30, 120, 50, [219, 234, 254]);
+    const { out, plan } = run(image);
+    expect(plan.stats.kept).toBe(0);
+    expect(pixel(out, 80, 50)).toEqual(base.rgb8(219, 234, 254));
+  });
+
+  it('keeps a gradient fill whole, down to its pale end', () => {
+    const image = canvas(240, 120);
+    // From vivid orange to a pale orange that alone would count as paper.
+    for (let x = 0; x < 160; x++) {
+      const t = x / 159;
+      rect(image, 40 + x, 30, 1, 50, [255, Math.round(150 + 75 * t), Math.round(50 + 150 * t)]);
+    }
+    const { out } = run(image);
+    expect(identical(image, out, 40, 30, 160, 50)).toBe(true);
+  });
+
+  it('re-blends the anti-aliased edge of a chip against the mapped paper', () => {
+    const image = canvas(200, 120);
+    rect(image, 30, 30, 100, 40, CHIP);
+    // A half-covered edge column on the right.
+    const half: Rgb = [255, Math.round((200 + 255) / 2), Math.round((40 + 255) / 2)];
+    rect(image, 130, 30, 1, 40, half);
+    const { out } = run(image);
+    const got = pixel(out, 130, 50);
+    const want = CHIP.map((c, k) => (c + (base.bg[k] as number)) / 2);
+    for (let k = 0; k < 3; k++)
+      expect(Math.abs((got[k] as number) - (want[k] as number))).toBeLessThanOrEqual(3);
+    // One pixel further out it is plain paper again.
+    expect(pixel(out, 134, 50)).toEqual([...base.bg]);
+  });
+});
+
+describe('kept regions: pictures', () => {
+  it('keeps a photo on paper pixel-identical and reports it as clean', () => {
+    const image = canvas(320, 240);
+    photo(image, 40, 30, 160, 120);
+    for (let k = 0; k < 10; k++) rect(image, 40 + k * 12, 170, 6, 14, INK);
+    const { out, plan } = run(image);
+    expect(identical(image, out, 40, 30, 160, 120)).toBe(true);
+    expect(plan.stats.pictures).toBe(1);
+    expect(plan.stats.uncleanPicture).toBe(0);
+    expect(plan.stats.keptPicture).toBe(160 * 120);
+    expect(pixel(out, 10, 10)).toEqual([...base.bg]);
+    expect(pixel(out, 42, 175)).toEqual(base.rgb8(...INK));
+  });
+
+  it('keeps the light areas at the edge of a photo: no photo is transformed in part', () => {
+    const image = canvas(320, 240);
+    photo(image, 40, 30, 160, 120);
+    // White water in a corner and along one side, open to the paper.
+    rect(image, 40, 30, 50, 30, [250, 250, 250]);
+    rect(image, 180, 80, 20, 40, WHITE);
+    const { out, plan } = run(image);
+    expect(identical(image, out, 40, 30, 160, 120)).toBe(true);
+    expect(plan.stats.pictures).toBe(1);
+  });
+
+  it('reports a photo that runs off the image as unclean', () => {
+    const image = canvas(320, 240);
+    photo(image, 0, 60, 160, 120);
+    const { plan } = run(image);
+    expect(plan.stats.pictures).toBe(1);
+    expect(plan.stats.uncleanPicture).toBe(plan.stats.keptPicture);
+    expect(plan.stats.uncleanPicture).toBeGreaterThan(0);
+  });
+
+  it('reports a photo with a feathered edge as unclean', () => {
+    const image = canvas(320, 240);
+    photo(image, 60, 50, 160, 120);
+    // Fade the outer 24 pixels of the photo into the paper.
+    for (let y = 50; y < 170; y++) {
+      for (let x = 60; x < 220; x++) {
+        const d = Math.min(x - 60, 219 - x, y - 50, 169 - y);
+        if (d >= 24) continue;
+        const t = (d + 1) / 25;
+        const p = (y * image.width + x) * 4;
+        for (let k = 0; k < 3; k++)
+          image.data[p + k] = Math.round((image.data[p + k] as number) * t + 255 * (1 - t));
+      }
+    }
+    const { plan } = run(image);
+    expect(plan.stats.pictures).toBe(1);
+    expect(plan.stats.uncleanPicture).toBeGreaterThan(0);
+  });
+
+  it('does not take bold text or flat dark shapes for pictures', () => {
+    const image = canvas(320, 160);
+    // Heavy letter-like strokes and a flat dark block.
+    for (let k = 0; k < 5; k++) {
+      rect(image, 20 + k * 40, 20, 10, 60, INK);
+      rect(image, 20 + k * 40, 20, 30, 10, INK);
+    }
+    rect(image, 220, 90, 80, 50, [36, 41, 47]);
+    const { out, plan } = run(image);
+    expect(plan.stats.pictures).toBe(0);
+    expect(plan.stats.kept).toBe(0);
+    expect(pixel(out, 24, 50)).toEqual(base.rgb8(...INK));
+    expect(pixel(out, 250, 110)).toEqual(base.rgb8(36, 41, 47));
+  });
+});
+
+describe('selective transform', () => {
+  it('never writes alpha and leaves fully transparent pixels alone', () => {
+    const image = canvas(120, 80, null);
+    rect(image, 20, 20, 60, 30, INK);
+    // A soft edge: the same ink at falling alpha.
+    for (let k = 0; k < 4; k++) {
+      for (let y = 20; y < 50; y++) {
+        const p = (y * image.width + 80 + k) * 4;
+        image.data[p] = INK[0];
+        image.data[p + 1] = INK[1];
+        image.data[p + 2] = INK[2];
+        image.data[p + 3] = 200 - k * 50;
+      }
+    }
+    const { out } = run(image);
+    for (let p = 0; p < out.data.length; p += 4) {
+      expect(out.data[p + 3]).toBe(image.data[p + 3]);
+    }
+    // The soft edge takes the mapped ink color, so no dark fringe is left.
+    expect(pixel(out, 82, 30)).toEqual(base.rgb8(...INK));
+    expect(pixel(out, 40, 30)).toEqual(base.rgb8(...INK));
+  });
+
+  it('is deterministic', () => {
+    const image = canvas(320, 240);
+    photo(image, 40, 30, 160, 120);
+    rect(image, 220, 40, 60, 30, CHIP);
+    const a = run(image);
+    const b = run(image);
+    expect(a.out.data.equals(b.out.data)).toBe(true);
+    expect(a.plan.stats).toEqual(b.plan.stats);
+  });
+
+  it('outputs exactly the input wherever the plan says keep', () => {
+    const image = canvas(320, 240);
+    photo(image, 40, 30, 160, 120);
+    rect(image, 220, 40, 60, 30, CHIP);
+    const { out, plan } = run(image);
+    let kept = 0;
+    for (let i = 0; i < plan.keep.length; i++) {
+      if (!plan.keep[i]) continue;
+      kept++;
+      const p = i * 4;
+      expect(out.data.readUInt32LE(p)).toBe(image.data.readUInt32LE(p));
+    }
+    expect(kept).toBeGreaterThanOrEqual(160 * 120 + 60 * 30 - 2000);
+  });
+});

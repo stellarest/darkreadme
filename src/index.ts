@@ -10,7 +10,15 @@ export type { ClassifiedImage } from './classify/index.js';
 export { decide, CONFIDENCE_THRESHOLD, THRESHOLDS } from './classify/decide.js';
 export { measure } from './classify/metrics.js';
 export { convertImage, MIME_TYPES } from './convert.js';
-export { transformRaster, transformPixels, UnsupportedImageError } from './raster/transform.js';
+export {
+  transformRaster,
+  transformPixels,
+  transformPixelsSelective,
+  UnsupportedImageError,
+} from './raster/transform.js';
+export type { RasterOptions } from './raster/transform.js';
+export { analyzeRegions, REGION } from './raster/regions.js';
+export type { RegionPlan, RegionStats } from './raster/regions.js';
 export { decodeRgba } from './raster/pixels.js';
 export { probeRaster } from './raster/probe.js';
 export { transformSvg, looksLikeSvg } from './svg/transform.js';
