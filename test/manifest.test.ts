@@ -25,7 +25,7 @@ const record = (source: string): VariantRecord => ({
   variantSha256: H2,
   settings: { bg: '#0d1117', fg: '#f0f6fc' },
   tool: '0.0.0',
-  engine: 'raster-selective-2',
+  engine: 'raster-selective-3',
 });
 
 const temp: string[] = [];
@@ -46,7 +46,7 @@ describe('manifest serialization', () => {
     ]);
     // same content, different insertion and property order
     const shuffled: VariantRecord = {
-      engine: 'raster-selective-2',
+      engine: 'raster-selective-3',
       tool: '0.0.0',
       settings: { fg: '#f0f6fc', bg: '#0d1117' },
       variantSha256: H2,

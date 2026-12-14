@@ -19,7 +19,7 @@ export const MANIFEST_FORMAT = 1;
  * the output bytes. A different engine version alone does not make a variant
  * stale; `--refresh` regenerates such variants.
  */
-export const ENGINE_VERSIONS = { raster: 'raster-selective-2', svg: 'svg-uniform-1' } as const;
+export const ENGINE_VERSIONS = { raster: 'raster-selective-3', svg: 'svg-selective-1' } as const;
 
 export interface VariantSettings {
   /** Lowercase `#rrggbb`. */
