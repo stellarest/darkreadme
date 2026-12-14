@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="480" height="240" viewBox="0 0 480 240"><style>
+  .page { fill: #ffffff; }
+  .box { fill: #f6f8fa; stroke: #24292f; stroke-width: 2; }
+  .box.hot { fill: #ffff00; }
+  .wire { stroke: #57606a; stroke-width: 2; fill: none; }
+  circle:hover { fill: red; }
+  @media (min-width: 100px) { .dot { fill: #0969da; } }
+  /* .ghost { fill: #123456; } */
+</style><rect class="page" width="480" height="240"/><rect class="box" x="30" y="40" width="160" height="70" rx="6"/><rect class="box hot" x="290" y="40" width="160" height="70" rx="6"/><path class="wire" d="M190,75 h100"/><circle class="dot" cx="110" cy="175" r="28"/><circle class="dot" cx="370" cy="175" r="28" style="fill: #cf222e; stroke: black; stroke-width: 3"/></svg>
