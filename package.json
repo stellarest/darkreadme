@@ -44,6 +44,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "fixtures": "npm run build && node scripts/make-fixtures.mjs",
+    "demo": "npm run build && node scripts/make-demo.mjs",
     "corpus": "npm run build && node scripts/fetch-corpus.mjs",
     "review": "npm run build && node scripts/review-sheets.mjs",
     "write-corpus": "npm run build && node scripts/write-corpus.mjs",

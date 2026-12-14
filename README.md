@@ -1,3 +1,350 @@
-# darkreadme
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.dark.png"><img src="docs/images/logo.png" alt="darkreadme" width="380"></picture>
 
-Generate dark-mode variants of the images in your README and switch them per theme with `<picture>`.
+**Dark-mode versions of your README images, in one command.**
+
+![A light architecture diagram on the left and the dark variant darkreadme made from it on the right, both on a dark page](docs/images/hero.png) <!-- darkreadme-ignore -->
+
+```sh
+npx darkreadme --write
+```
+
+README images are almost always drawn for a light page. On GitHub's dark theme
+a diagram becomes a glaring white box, and a logo with dark text on a
+transparent background disappears into the page. GitHub can show a different
+image per theme with `<picture>`, but somebody has to make that second image
+and write the HTML.
+
+darkreadme does both. It finds the images your Markdown references, makes a
+dark variant next to each one that needs it (`arch.png` → `arch.dark.png`),
+and wraps the reference in a `<picture>` so that GitHub shows the dark variant
+to readers who use the dark theme. Everything else in your files stays as it
+was.
+
+## What it does differently
+
+### It is not an invert filter
+
+![The same diagram after CSS invert(1) hue-rotate(180deg) on the left, with a negative photo and changed brand colors, and after darkreadme on the right, with the photo and colors intact](docs/images/vs-invert.png) <!-- darkreadme-ignore -->
+
+The usual one-line dark mode, `filter: invert(1) hue-rotate(180deg)`, turns
+photos into negatives and shifts every brand color. darkreadme changes only
+the paper and the ink: white turns into the dark page color, black into the
+light text color, and pastel fills into dark tinted fills. Photos, the brand
+colors of a logo and vivid color chips, together with what they enclose, are
+kept pixel for pixel. Drop shadows are removed instead of turning into glows.
+After converting, darkreadme checks that edges which were clearly readable in
+the original still are; if some are lost, it skips the image.
+
+### When unsure, it skips
+
+![Three images darkreadme leaves alone: a photo (skip, photo), a dark editor screenshot (skip, already-dark) and a vivid logo on a transparent background (skip, theme-neutral)](docs/images/skips.png) <!-- darkreadme-ignore -->
+
+A skipped image costs you nothing; a ruined one costs you a README. Photos,
+screenshots that are already dark, images that read fine on both themes and
+images that are already themed are left alone, and the report tells you why
+for each one (see [reason codes](#reason-codes)). If you disagree, you can
+force or prevent any single conversion.
+
+### It uses the `<picture>` element GitHub already supports
+
+![Animation: the light diagram fades into its dark variant on a dark page](docs/images/hero-animated.gif) <!-- darkreadme-ignore -->
+
+No JavaScript, no external service, no special URL fragments: a standard
+`<picture>` with a `prefers-color-scheme` source. Only the bytes of each image
+reference change, so the diff is small and easy to review. Running darkreadme
+again changes nothing, and a variant is regenerated only when its source image
+changes. It works offline and gives the same output for the same input; it
+uses no network, telemetry, machine-learning model or API key.
+
+This README uses darkreadme for its own images. Switch your GitHub theme
+(Settings → Appearance) and the logo at the top and the two pictures below
+change with it:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture.dark.png"><img src="docs/images/architecture.png" alt="Architecture of a made-up photo service: a logo, boxes with pastel fills, color chips and a photo thumbnail"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chart.dark.png"><img src="docs/images/chart.png" alt="A line chart of request latency with three colored series"></picture>
+
+## Usage
+
+You need Node.js 20 or newer. Run it in the root of your repository:
+
+```sh
+npx darkreadme            # dry run: report what --write would do, change nothing
+npx darkreadme --write    # generate the dark variants and rewrite the Markdown
+npx darkreadme --check    # for CI: exit 1 if something is out of date
+```
+
+Or install it as a development dependency with `npm install --save-dev darkreadme`.
+
+The dry run lists every image with a decision, a [reason](#reason-codes) and
+a confidence, and then exactly what `--write` would do:
+
+```text
+darkreadme 0.1.0 (dry run: nothing is written)
+Markdown: README.md
+
+convert dark-on-transparent  1.00  docs/logo.png
+convert light-background     1.00  docs/arch.png
+skip    photo                1.00  docs/team.jpg
+skip    already-dark         1.00  docs/editor.png
+
+4 images: 2 to convert, 2 skipped (1 already-dark, 1 photo)
+
+Dark variants:
+  generate  docs/logo.dark.png  (new)
+  generate  docs/arch.dark.png  (new)
+
+Markdown:
+  README.md: 2 references to <picture> (lines 1, 5)
+
+--write would generate 2 dark variants and rewrite 1 Markdown file.
+```
+
+| Option             | What it does                                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `[paths...]`       | Markdown files, directories or globs to read. Default: `README.md`. Directories are searched recursively.      |
+| `--write`          | Generate the dark variants and rewrite the Markdown.                                                           |
+| `--check`          | Change nothing; exit 1 if a variant is missing or stale or a reference is not rewritten yet.                   |
+| `--no-rewrite`     | Generate the variants (and the record) only; leave the Markdown alone.                                         |
+| `--refresh`        | Regenerate every recorded variant that is in use, for example after upgrading darkreadme.                      |
+| `--include <glob>` | Convert matching images even when the classifier would skip them. Repeatable.                                  |
+| `--exclude <glob>` | Never convert matching images. Repeatable.                                                                     |
+| `--bg <color>`     | Dark background color. Default `#0d1117`, GitHub's dark page.                                                  |
+| `--fg <color>`     | Dark foreground (text) color. Default `#f0f6fc`.                                                               |
+| `--preview [file]` | Write an HTML page showing every image on a light and a dark page, original next to variant, with the reasons. |
+| `--json`           | Print a machine-readable report.                                                                               |
+
+A glob without a slash matches the file name at any depth, as in
+`.gitignore`: `--exclude "*.svg"`, `--include docs/diagrams/**`.
+
+To leave a single image alone, put this comment on the line before the image
+or at the end of its line:
+
+```text
+<!-- darkreadme-ignore -->
+![Screenshot](docs/screenshot.png)
+
+![Screenshot](docs/screenshot.png) <!-- darkreadme-ignore -->
+```
+
+If you format Markdown with Prettier, use the second form: Prettier puts a
+blank line after a comment that stands on its own line, and then the comment
+no longer applies to the image.
+
+| Exit code | Meaning                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------- |
+| 0         | Success. With `--check`: everything is up to date.                                                            |
+| 1         | `--check` found something out of date, no Markdown file was found, or a file could not be written.            |
+| 2         | Invalid arguments (unknown option, bad color, `--write` with `--check`), or an unreadable `.darkreadme.json`. |
+
+### What it writes
+
+- A dark variant next to each converted image, in the same format and size:
+  `docs/arch.png` → `docs/arch.dark.png`. Author-made variants are respected:
+  if `arch-dark.png`, `arch_dark.png` or `arch.dark.png` already exists and
+  darkreadme did not make it, that file is used and nothing is generated.
+- `.darkreadme.json` in the repository root: what darkreadme generated, from
+  which source (by content hash) and with which settings. This is how it knows
+  which variants are its own, which are stale and which were edited by hand
+  (those are never overwritten). Commit it along with the variants.
+- The Markdown, changed only where an image reference becomes a `<picture>`:
+
+```diff
+-<img src="docs/logo.png" alt="Acme" width="300">
++<picture>
++<source media="(prefers-color-scheme: dark)" srcset="docs/logo.dark.png"><img src="docs/logo.png" alt="Acme" width="300"></picture>
+
+-![Architecture](docs/arch.png "How requests flow")
++<picture><source media="(prefers-color-scheme: dark)" srcset="docs/arch.dark.png"><img src="docs/arch.png" alt="Architecture" title="How requests flow"></picture>
+
+-| [![Chart](docs/chart.png)](docs/chart.png) |
++| [<picture><source media="(prefers-color-scheme: dark)" srcset="docs/chart.dark.png"><img src="docs/chart.png" alt="Chart"></picture>](docs/chart.png) |
+```
+
+A Markdown image becomes a one-line `<picture>`, so it stays where it was: in
+a paragraph, a table cell, a list item or a link. An existing `<img>` tag is
+kept verbatim inside the `<picture>`, with its `width`, `align` and other
+attributes. An `<img>` that starts an HTML block gets the two-line form above
+so that the block still renders the same. darkreadme recognizes its own
+`<picture>` on later runs and updates it in place; a `<picture>` you wrote
+yourself is never touched.
+
+## Reason codes
+
+| Decision | Reason                | Meaning                                                                                                                            |
+| -------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                          |
+| convert  | `dark-on-transparent` | Transparent background with dark content that would vanish on a dark page.                                                         |
+| convert  | `forced`              | Matched `--include`.                                                                                                               |
+| skip     | `photo`               | Photographic or natural content.                                                                                                   |
+| skip     | `already-dark`        | The background is already dark.                                                                                                    |
+| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                    |
+| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                      |
+| skip     | `uncertain`           | The signals disagree, the confidence is too low, or the converted image would lose contrast.                                       |
+| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                             |
+| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself. |
+| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                            |
+| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                              |
+
+## GitHub Action
+
+The repository is also a composite action that runs the published package with
+`npx`.
+
+| Input     | Default     | Meaning                                                    |
+| --------- | ----------- | ---------------------------------------------------------- |
+| `mode`    | `check`     | `check` (fail when something is out of date) or `write`.   |
+| `paths`   | `README.md` | Markdown files, directories or globs, separated by spaces. |
+| `args`    |             | More command-line options, e.g. `--exclude "*.svg"`.       |
+| `version` | `0.1.0`     | The darkreadme version from npm to run.                    |
+
+Fail a pull request whose README images are out of date:
+
+```yaml
+# .github/workflows/darkreadme.yml
+name: darkreadme
+on:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: OWNER/darkreadme@v0.1.0
+        with:
+          mode: check
+```
+
+Or keep them up to date for you: regenerate on every push to `main` and open a
+pull request when something changed. This example uses
+[peter-evans/create-pull-request](https://github.com/peter-evans/create-pull-request);
+the repository setting "Allow GitHub Actions to create and approve pull
+requests" must be on.
+
+```yaml
+# .github/workflows/darkreadme-update.yml
+name: darkreadme update
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: OWNER/darkreadme@v0.1.0
+        with:
+          mode: write
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: darkreadme/update
+          commit-message: 'docs: update dark-mode README images'
+          title: 'docs: update dark-mode README images'
+          body: Dark variants generated by darkreadme.
+```
+
+## How it works
+
+1. **Discover.** Markdown is parsed with a CommonMark + GFM parser that keeps
+   source offsets: inline and reference-style images, images inside links and
+   raw `<img>` tags. Code blocks and inline code are ignored. Paths are
+   resolved relative to the Markdown file (`/` means the repository root).
+2. **Classify.** Each image is measured: the background from its border
+   pixels, transparency, lightness, how concentrated its palette is, and where
+   it has texture (photos) versus flat fills with sharp edges (drawings). A
+   region analysis finds what must not change: vivid fills with what they
+   enclose, photos and other picture-like regions. Each rule errs toward
+   skipping.
+3. **Transform.** Every pixel outside the kept regions is split into a white,
+   a black and a pure-hue part. White becomes the dark background, black the
+   light foreground, and the hue keeps its color, lifted only when it would be
+   too dark to read. Kept regions are copied unchanged. Alpha is never
+   touched. SVGs are rewritten in the markup, color by color; darkreadme
+   renders the SVG to find out which colors paint kept regions and leaves
+   those as they are.
+4. **Guard.** The variant is compared with the original: if edges that were
+   strong in the original have collapsed, the image is skipped.
+5. **Rewrite.** Only the bytes of each image reference are replaced. Before a
+   file is written, the result is parsed again: if any image reference got
+   lost or a new `<picture>` does not read back as intended, the file is left
+   as it was.
+
+The full specification is in [docs/SPEC.md](docs/SPEC.md).
+
+## Limitations
+
+- **Remote images** (`https://…`, including badges) are skipped. Only files in
+  the repository are converted.
+- **Animated** GIF, APNG and WebP are skipped.
+- **SVGs** with embedded raster images, color-changing filters, external
+  stylesheets or `foreignObject` are skipped. SVGs whose colors cannot be
+  traced to the areas they paint (many gradients, one CSS rule painting both a
+  logo mark and text, elements reused with `<use>`) get a simpler per-color
+  conversion that keeps text on colored fills readable but moves vivid colors
+  toward a middle lightness. Deciding which colors to keep renders the SVG, so
+  for an SVG with text the fonts installed on the machine can play a part.
+- **Figures with photos in them** are converted only when every photo
+  separates cleanly from the drawing around it. Otherwise, and when a figure
+  contains pale, washed-out photo patches that might go unnoticed, the whole
+  image is skipped.
+- **Color scales** (heatmaps, sequential legends) keep their order, but their
+  lightness runs the other way: "darker means more" becomes "lighter means
+  more".
+- **The same color can end up two ways.** A thin dark line is lightened to
+  stay readable, while a solid swatch of the same color is kept as it is, so
+  in the chart above the legend swatches are darker than their lines.
+- **A light hole inside a ring-shaped mark** can be read as paper and turn
+  dark. The Lumen logo in the pictures above shows this: its orange ring is
+  kept, its white center is not.
+- **Only where `<picture>` is honored.** Places that ignore `<source>` show the
+  original image, which is the safe fallback.
+- **Markdown only.** MDX and documentation-site syntax are not supported.
+
+If darkreadme makes an image worse, that is the most important kind of bug.
+Please [report it](https://github.com/OWNER/darkreadme/issues/new?template=bad-conversion.yml)
+with the original image.
+
+## FAQ
+
+**Why does it add files to my repository?**
+GitHub cannot restyle an image. A `<picture>` needs a second image at a real
+URL, and the simplest place for it is next to the original in your
+repository. A variant has the same format and dimensions as its source.
+`.darkreadme.json` lets later runs tell darkreadme's files from yours and
+regenerate only what changed.
+
+**I don't like one of the conversions. How do I take it back?**
+Put the original image reference back in place of the `<picture>`, add a
+`<!-- darkreadme-ignore -->` comment to it (or use `--exclude`), and delete
+the `.dark` file. darkreadme does not remove a
+`<picture>` it wrote, and it lists a recorded variant that no Markdown file
+refers to any more instead of deleting it; remove that entry from
+`.darkreadme.json` by hand.
+
+**How does the README look on npm?**
+npm has no dark theme. The `<img>` inside each `<picture>` is your original
+image, so a site that drops the `<source>` shows the original. Whether npm
+keeps the `<source>` (in which case a reader whose system is set to dark would
+see the dark variant on npm's light page) has not been verified yet.
+
+**Will a second run change anything?**
+No. Running `--write` again on an unchanged repository produces no diff. When
+a source image changes, only its variant is regenerated.
+
+**Can I use other colors?**
+Yes: `--bg` and `--fg`. They are recorded, and variants made with other
+colors count as stale.
+
+## Contributing
+
+Bug reports with the original image are the most useful contribution: a bad
+conversion, or an image that should have been converted and was not. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
+
+## License
+
+[MIT](LICENSE)
