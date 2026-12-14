@@ -2,6 +2,8 @@
 
 export { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from './color/transform.js';
 export type { DarkOptions, DarkTransform, Rgb8 } from './color/transform.js';
+export { createBaseMapping } from './color/base.js';
+export type { BaseMapping } from './color/base.js';
 export { parseCssColor, parseOpaqueColor } from './color/css.js';
 export { classifyImage, rasterizeSvg } from './classify/index.js';
 export type { ClassifiedImage } from './classify/index.js';
