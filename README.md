@@ -145,9 +145,11 @@ line after it.
   if `arch-dark.png`, `arch_dark.png` or `arch.dark.png` already exists and
   darkreadme did not make it, that file is used and nothing is generated.
 - `.darkreadme.json` in the repository root: what darkreadme generated, from
-  which source (by content hash) and with which settings. This is how it knows
-  which variants are its own, which are stale and which were edited by hand
-  (those are never overwritten). Commit it along with the variants.
+  which source (by content hash), with which settings and on which decision.
+  This is how it knows which variants are its own, which are stale and which
+  were edited by hand (those are never overwritten). An image whose source and
+  variant still match the record is not analyzed again, which keeps later runs
+  and `--check` fast. Commit the file along with the variants.
 - The Markdown, changed only where an image reference becomes a `<picture>`:
 
 ```diff
@@ -172,20 +174,20 @@ yourself is never touched.
 
 ## Reason codes
 
-| Decision | Reason                | Meaning                                                                                                                            |
-| -------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                          |
-| convert  | `dark-on-transparent` | Transparent background with dark content that would vanish on a dark page.                                                         |
-| convert  | `forced`              | Matched `--include`.                                                                                                               |
-| skip     | `photo`               | Photographic or natural content.                                                                                                   |
-| skip     | `already-dark`        | The background is already dark.                                                                                                    |
-| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                    |
-| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                      |
-| skip     | `uncertain`           | The signals disagree, the confidence is too low, or the converted image would lose contrast.                                       |
-| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                             |
-| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself. |
-| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                            |
-| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                              |
+| Decision | Reason                | Meaning                                                                                                                                                  |
+| -------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                |
+| convert  | `dark-on-transparent` | Transparent background with dark content that would vanish on a dark page.                                                                               |
+| convert  | `forced`              | Matched `--include`.                                                                                                                                     |
+| skip     | `photo`               | Photographic or natural content.                                                                                                                         |
+| skip     | `already-dark`        | The background is already dark.                                                                                                                          |
+| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                          |
+| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                            |
+| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast, or an SVG paints a kept mark and other content with one color. |
+| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                   |
+| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                       |
+| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                  |
+| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                    |
 
 ## GitHub Action
 
@@ -264,12 +266,13 @@ jobs:
    enclose, photos and other picture-like regions. Each rule errs toward
    skipping.
 3. **Transform.** Every pixel outside the kept regions is split into a white,
-   a black and a pure-hue part. White becomes the dark background, black the
-   light foreground, and the hue keeps its color, lifted only when it would be
-   too dark to read. Kept regions are copied unchanged. Alpha is never
-   touched. SVGs are rewritten in the markup, color by color; darkreadme
-   renders the SVG to find out which colors paint kept regions and leaves
-   those as they are.
+   a black and a pure-hue part. White becomes the dark background. Ink
+   (black, grays, dark colors with little hue) becomes the light foreground.
+   A vivid color keeps its color, and is lightened only when it would be too
+   dark to read on the dark page, and only until it reads (a contrast of
+   4.5:1). Kept regions are copied unchanged. Alpha is never touched. SVGs
+   are rewritten in the markup, color by color; darkreadme renders the SVG to
+   find out which colors paint kept regions and leaves those as they are.
 4. **Guard.** The variant is compared with the original: if edges that were
    strong in the original have collapsed, the image is skipped.
 5. **Rewrite.** Only the bytes of each image reference are replaced. Before a
@@ -286,11 +289,15 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
 - **Animated** GIF, APNG and WebP are skipped.
 - **SVGs** with embedded raster images, color-changing filters, external
   stylesheets or `foreignObject` are skipped. SVGs whose colors cannot be
-  traced to the areas they paint (many gradients, one CSS rule painting both a
-  logo mark and text, elements reused with `<use>`) get a simpler per-color
-  conversion that keeps text on colored fills readable but moves vivid colors
-  toward a middle lightness. Deciding which colors to keep renders the SVG, so
-  for an SVG with text the fonts installed on the machine can play a part.
+  traced to the areas they paint (many gradients, elements reused with
+  `<use>`) get a simpler per-color conversion that keeps text on colored fills
+  readable but moves vivid colors toward a middle lightness. Deciding which
+  colors to keep renders the SVG, so for an SVG with text the fonts installed
+  on the machine can play a part.
+- **An SVG in which one color definition paints both a mark and text** (one
+  CSS rule, one inherited `fill`) is converted only when the two can be told
+  apart element by element; the mark's elements then get their original color
+  written inline. Otherwise it is skipped (`uncertain`).
 - **Figures with photos in them** are converted only when every photo
   separates cleanly from the drawing around it. Otherwise, and when a figure
   contains pale, washed-out photo patches that might go unnoticed, the whole
@@ -298,12 +305,16 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
 - **Color scales** (heatmaps, sequential legends) keep their order, but their
   lightness runs the other way: "darker means more" becomes "lighter means
   more".
-- **The same color can end up two ways.** A thin dark line is lightened to
-  stay readable, while a solid swatch of the same color is kept as it is, so
-  in the chart above the legend swatches are darker than their lines.
-- **A light hole inside a ring-shaped mark** can be read as paper and turn
-  dark. The Lumen logo in the pictures above shows this: its orange ring is
-  kept, its white center is not.
+- **A color that is too dark to read can end up slightly different in two
+  places.** A line or a word in such a color is lightened until it reads,
+  while a solid swatch of the same color is kept exactly as it is. In the
+  chart above the lines are a little lighter than their legend swatches.
+  Colors that already read are not changed.
+- **White inside a colored shape is ambiguous.** On white paper, the white
+  middle of a ring may be a white disc or a hole. darkreadme reads it as a
+  hole, where the dark page shows through, unless the shape also carries
+  small white details of its own, as the Lumen logo above does; then it stays
+  white. The small counters of bold colored letters can stay white as well.
 - **Only where `<picture>` is honored.** Places that ignore `<source>` show the
   original image, which is the safe fallback.
 - **Markdown only.** MDX and documentation-site syntax are not supported.

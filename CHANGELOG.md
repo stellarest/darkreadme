@@ -18,9 +18,13 @@ First release.
   images, mixed content and anything uncertain.
 - Raster engine (PNG, JPEG, WebP) that maps paper and ink and keeps vivid
   fills, pictures and what they enclose pixel for pixel, removes drop
-  shadows, and checks the result for lost contrast.
+  shadows, and checks the result for lost contrast. A vivid color that is too
+  dark to read is lightened only until it reads.
 - SVG engine that rewrites colors in the markup and decides which colors to
-  keep by rendering, with a simpler per-color fallback.
+  keep by rendering, with a simpler per-color fallback. A color shared by a
+  kept mark and by text is split element by element, or the SVG is skipped.
 - Markdown rewriting to `<picture>` that changes only the image references,
-  and a generation record, `.darkreadme.json`.
+  and a generation record, `.darkreadme.json`. An image whose source and
+  variant still match the record is not analyzed again; an entry whose
+  variant is gone and unreferenced is dropped by `--write`.
 - Composite GitHub Action (`action.yml`).

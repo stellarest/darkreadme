@@ -4,35 +4,47 @@
     "docs/images/architecture.dark.png": {
       "source": "docs/images/architecture.png",
       "sourceSha256": "96b3897df25bf60e3f8b55730a85846574dbbeea427e7dcb2ea69c5a7698fce1",
-      "variantSha256": "edf189c95daa9c5ca09ca00e365fac502159b96752b5d6a1e50e426c36ccb692",
+      "variantSha256": "85adc118fe032750aa7c787d7be28927d9f420a6c65e878193a9f8ea1db5413a",
       "settings": {
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
       "tool": "0.1.0",
-      "engine": "raster-selective-3"
+      "engine": "raster-selective-4",
+      "classified": {
+        "reason": "light-background",
+        "confidence": 1
+      }
     },
     "docs/images/chart.dark.png": {
       "source": "docs/images/chart.png",
       "sourceSha256": "c122db401d94f41fab15cbea858dbfed7b99b2eefcc2dcc73e83395dac5dfe13",
-      "variantSha256": "89252a6b702c40ca4c09930a9f57bac476398c23db8df66d8e712228df8dc6b3",
+      "variantSha256": "a2e949711c2f8c72af0f5a14c3583b10862802174cc16de9125fd9f81eb78949",
       "settings": {
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
       "tool": "0.1.0",
-      "engine": "raster-selective-3"
+      "engine": "raster-selective-4",
+      "classified": {
+        "reason": "light-background",
+        "confidence": 1
+      }
     },
     "docs/images/logo.dark.png": {
       "source": "docs/images/logo.png",
       "sourceSha256": "d41641e753d151c1509c6f40c1669e1293d85723f10a2e6403ca78d329f6f5d5",
-      "variantSha256": "c5443165194bc8bce05a03c8923a55fa48dd4b4b1c26499a7e332088af41a0d7",
+      "variantSha256": "2ee5063fed4cfbc79604d90c26201de157a71ec7892ec90a915923219536dca4",
       "settings": {
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
       "tool": "0.1.0",
-      "engine": "raster-selective-3"
+      "engine": "raster-selective-4",
+      "classified": {
+        "reason": "dark-on-transparent",
+        "confidence": 1
+      }
     }
   }
 }
