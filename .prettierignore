@@ -1,0 +1,9 @@
+dist/
+coverage/
+node_modules/
+corpus/
+notes/
+fixtures/
+docs/SPEC.md
+CLAUDE.md
+package-lock.json

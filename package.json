@@ -1,0 +1,45 @@
+{
+  "name": "darkreadme",
+  "version": "0.0.0",
+  "description": "Generate dark-mode variants of the images in your README and switch them per theme with <picture>.",
+  "license": "MIT",
+  "author": "YOMIFISH STUDIO",
+  "type": "module",
+  "bin": {
+    "darkreadme": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "fixtures": "npm run build && node scripts/make-fixtures.mjs",
+    "corpus": "npm run build && node scripts/fetch-corpus.mjs",
+    "review": "npm run build && node scripts/review-sheets.mjs"
+  },
+  "dependencies": {
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/mdast": "^4.0.4",
+    "@types/node": "^20.19.43",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^3.2.7"
+  }
+}
