@@ -7,3 +7,4 @@ fixtures/
 docs/SPEC.md
 CLAUDE.md
 package-lock.json
+.tmp/

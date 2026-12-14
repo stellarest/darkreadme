@@ -12,3 +12,6 @@ corpus/
 
 # generated previews
 darkreadme-preview.html
+
+# scratch copies made by scripts (e.g. write-corpus); never commit
+.tmp/
