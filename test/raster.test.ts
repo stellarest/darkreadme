@@ -31,6 +31,24 @@ describe('probeRaster', () => {
     expect((await probeRaster(await fixture('diagram-lossless.webp'))).animated).toBe(false);
   });
 
+  it('probes a long animation whose frames together exceed the decoder pixel limit', async () => {
+    // 20 frames on a 4000x4000 canvas: 320 million pixels when stacked.
+    const frame = [
+      [0x21, 0xf9, 0x04, 0x00, 0x0a, 0x00, 0x00, 0x00], // graphic control: 100 ms
+      [0x2c, 0, 0, 0, 0, 0xa0, 0x0f, 0xa0, 0x0f, 0x00], // a full-canvas image
+      [0x02, 0x02, 0x44, 0x01, 0x00], // (truncated) LZW data: probing reads headers only
+    ].flat();
+    const gif = Buffer.from([
+      ...Buffer.from('GIF89a', 'latin1'),
+      ...[0xa0, 0x0f, 0xa0, 0x0f, 0x80, 0x00, 0x00], // 4000x4000, 2-color table
+      ...[0xff, 0xff, 0xff, 0x00, 0x00, 0x00],
+      ...Array.from({ length: 20 }, () => frame).flat(),
+      0x3b,
+    ]);
+    const info = await probeRaster(gif);
+    expect(info).toMatchObject({ format: 'gif', width: 4000, height: 4000, animated: true });
+  });
+
   it('reports bit depth, palette and WebP losslessness', async () => {
     expect((await probeRaster(await fixture('diagram-16bit.png'))).bitDepth).toBe(16);
     expect((await probeRaster(await fixture('diagram-palette.png'))).palette).toBe(true);

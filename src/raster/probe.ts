@@ -57,10 +57,13 @@ const DEPTH_BITS: Record<string, number> = { uchar: 8, char: 8, ushort: 16, shor
 
 /** Read metadata. Throws if the bytes are not an image sharp can open. */
 export async function probeRaster(input: Buffer): Promise<RasterInfo> {
-  const meta = await sharp(input, { animated: true }).metadata();
+  // Deliberately not opened with `animated: true`: that makes libvips treat all
+  // frames as one tall image, which fails its pixel limit for long recordings.
+  // The frame count is reported either way.
+  const meta = await sharp(input).metadata();
   const format = meta.format ?? 'unknown';
   let width = meta.width ?? 0;
-  let height = meta.pageHeight ?? meta.height ?? 0;
+  let height = meta.height ?? 0;
   if ((meta.orientation ?? 1) >= 5) [width, height] = [height, width];
   const animated = (meta.pages ?? 1) > 1 || (format === 'png' && isApng(input));
   return {
