@@ -201,17 +201,19 @@ const TOKEN_RE = new RegExp(
 
 /**
  * Rewrite every color token inside a CSS value (`#fff`, `url(#g) red`,
- * `1px solid rgb(0,0,0)`), leaving all other text byte-for-byte intact.
+ * `1px solid rgb(0,0,0)`), leaving all other text byte-for-byte intact. A
+ * token for which `map` returns null stays exactly as it is written.
  */
 export function replaceColorsInValue(
   value: string,
-  map: (color: ParsedColor) => readonly [number, number, number],
+  map: (color: ParsedColor) => readonly [number, number, number] | null,
 ): string {
   return value.replace(TOKEN_RE, (token) => {
     const first = token.charAt(0);
     if (first !== '#' && !/^(rgb|hsl)a?\(/i.test(token) && !isNamedColor(token)) return token;
     const parsed = parseCssColor(token);
     if (!parsed) return token;
-    return formatCssColor(map(parsed), parsed);
+    const mapped = map(parsed);
+    return mapped ? formatCssColor(mapped, parsed) : token;
   });
 }

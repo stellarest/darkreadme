@@ -3,16 +3,17 @@
  * unsupported, measures the pixels and applies the decision rules.
  */
 
-import sharp from 'sharp';
 import { createBaseMapping } from '../color/base.js';
 import { createDarkTransform, DEFAULT_BG } from '../color/transform.js';
 import { measureContrastLoss, plannedPixels } from '../raster/guard.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { isLossy, probeRaster } from '../raster/probe.js';
-import { analyzeRegions } from '../raster/regions.js';
+import { distanceTo } from '../raster/morph.js';
+import { analyzeRegions, type RegionPlan } from '../raster/regions.js';
 import { RASTER_OUTPUT_FORMATS, transformPixelsSelective } from '../raster/transform.js';
+import { convertSvg } from '../svg/selective.js';
 import { SvgParseError } from '../svg/tokenize.js';
-import { looksLikeSvg, transformSvg } from '../svg/transform.js';
+import { looksLikeSvg } from '../svg/transform.js';
 import type { Classification, ImageMetrics } from '../types.js';
 import { decide } from './decide.js';
 import { measure } from './metrics.js';
@@ -62,35 +63,20 @@ const unsupported = (detail: string, extra: Partial<ClassifiedImage> = {}): Clas
   ...extra,
 });
 
-/** Rasterize an SVG for analysis at a size where its structure is measurable. */
-export async function rasterizeSvg(source: Buffer, minSide = 256, maxSide = 1024) {
-  const meta = await sharp(source).metadata();
-  const longest = Math.max(meta.width ?? 0, meta.height ?? 0);
-  if (!longest) throw new Error('SVG has no size');
-  const target = Math.min(maxSide, Math.max(minSide, longest));
-  const density = Math.min(2400, Math.max(1, (72 * target) / longest));
-  return {
-    image: await decodeRgba(source, { density }),
-    width: meta.width ?? 0,
-    height: meta.height ?? 0,
-    density,
-  };
-}
-
 async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
   const base = { kind: 'svg' as const, format: 'svg' };
-  let analysis;
+  const text = input.toString('utf8');
+  let conversion;
   try {
-    analysis = transformSvg(input.toString('utf8'), createDarkTransform());
+    conversion = await convertSvg(text, createDarkTransform());
   } catch (error) {
     if (error instanceof SvgParseError) return unsupported('unreadable: malformed SVG', base);
     throw error;
   }
   // `light-dark()` and the `color-scheme` property are the other ways an SVG
   // follows the theme on its own.
-  const text = input.toString('utf8');
   if (
-    analysis.themed ||
+    conversion.themed ||
     /light-dark\(/i.test(text) ||
     /(?<!prefers-)color-scheme\s*:/i.test(text)
   ) {
@@ -102,26 +88,38 @@ async function classifySvg(input: Buffer): Promise<ClassifiedImage> {
       ...base,
     };
   }
-  if (analysis.unsafe.length > 0) return unsupported(`svg: ${analysis.unsafe.join(', ')}`, base);
-  let raster;
-  try {
-    raster = await rasterizeSvg(input);
-  } catch {
-    return unsupported('unreadable: SVG could not be rendered', base);
+  if (conversion.unsafe.length > 0) {
+    return unsupported(`svg: ${conversion.unsafe.join(', ')}`, base);
   }
+  const { raster, plan } = conversion;
+  if (!raster) return unsupported('unreadable: SVG could not be rendered', base);
   if (Math.min(raster.width, raster.height) < MIN_SIDE) return unsupported('tiny', base);
-  const result = await decideGuarded(measure(raster.image), raster.image, async () => {
+  // The selective engine keeps regions like the raster engine does, so the
+  // raster rules apply. The uniform function changes every color: it is
+  // judged by the colors alone, as it always was.
+  const metrics = measure(raster.image, plan);
+  metrics.svg = conversion.engine;
+  const result = await decideGuarded(metrics, raster.image, async () => {
     try {
-      const image = await decodeRgba(Buffer.from(analysis.svg, 'utf8'), {
+      const image = await decodeRgba(Buffer.from(conversion.svg, 'utf8'), {
         density: raster.density,
       });
-      const same = image.width === raster.image.width && image.height === raster.image.height;
-      return same ? { image } : null;
+      if (image.width !== raster.image.width || image.height !== raster.image.height) return null;
+      return plan ? { image, ignore: keptNeighborhood(plan) } : { image };
     } catch {
       return null;
     }
   });
   return { ...result, ...base };
+}
+
+/** The kept regions of a plan and the pixels right next to them. */
+function keptNeighborhood(plan: RegionPlan): Uint8Array {
+  const kept = new Uint8Array(plan.width * plan.height);
+  for (let i = 0; i < kept.length; i++) if (plan.kind[i]) kept[i] = 1;
+  const distance = distanceTo(kept, plan.width, plan.height, 3);
+  for (let i = 0; i < kept.length; i++) if ((distance[i] as number) <= 2) kept[i] = 1;
+  return kept;
 }
 
 /** Classify the bytes of an image file. Never throws for bad input. */

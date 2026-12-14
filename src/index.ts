@@ -5,7 +5,8 @@ export type { DarkOptions, DarkTransform, Rgb8 } from './color/transform.js';
 export { createBaseMapping } from './color/base.js';
 export type { BaseMapping } from './color/base.js';
 export { parseCssColor, parseOpaqueColor } from './color/css.js';
-export { classifyImage, rasterizeSvg } from './classify/index.js';
+export { classifyImage } from './classify/index.js';
+export { rasterizeSvg } from './svg/render.js';
 export type { ClassifiedImage } from './classify/index.js';
 export { decide, CONFIDENCE_THRESHOLD, THRESHOLDS } from './classify/decide.js';
 export { measure } from './classify/metrics.js';
@@ -21,7 +22,10 @@ export { analyzeRegions, REGION } from './raster/regions.js';
 export type { RegionPlan, RegionStats } from './raster/regions.js';
 export { decodeRgba } from './raster/pixels.js';
 export { probeRaster } from './raster/probe.js';
-export { transformSvg, looksLikeSvg } from './svg/transform.js';
+export { transformSvg, rewriteSvg, looksLikeSvg } from './svg/transform.js';
+export { convertSvg, SVG_SELECTIVE } from './svg/selective.js';
+export type { SvgConversion } from './svg/selective.js';
+export { measureContrastLoss, plannedPixels, GUARD } from './raster/guard.js';
 export { SvgParseError } from './svg/tokenize.js';
 export { findImageReferences } from './discover/markdown.js';
 export type { ImageReference, CompactPicture } from './discover/markdown.js';
@@ -50,4 +54,12 @@ export type { Manifest, VariantRecord, VariantSettings } from './write/manifest.
 export { rewriteMarkdown, buildPicture, buildImg } from './write/rewrite.js';
 export type { Edit } from './write/rewrite.js';
 export { renderPreview } from './preview.js';
-export type { Classification, Decision, ImageMetrics, ReasonCode, RegionMetrics } from './types.js';
+export type {
+  Classification,
+  ContrastMetrics,
+  Decision,
+  ImageMetrics,
+  ReasonCode,
+  RegionMetrics,
+  SvgEngineMetrics,
+} from './types.js';

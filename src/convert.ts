@@ -2,6 +2,7 @@
 
 import type { DarkTransform } from './color/transform.js';
 import { transformRaster, type RasterOptions } from './raster/transform.js';
+import { convertSvg } from './svg/selective.js';
 import { looksLikeSvg, transformSvg } from './svg/transform.js';
 
 export interface ConvertedImage {
@@ -20,9 +21,11 @@ export const MIME_TYPES: Record<string, string> = {
 
 /**
  * Convert without consulting the classifier. Throws UnsupportedImageError or
- * SvgParseError when the input cannot be converted at all. An SVG with
- * constructs that cannot be rewritten safely is converted on a best-effort
- * basis; callers that must not emit such files check the classifier first.
+ * SvgParseError when the input cannot be converted at all. An SVG goes
+ * through the selective transform when its colors can be located reliably
+ * and through the uniform color function otherwise; one with constructs that
+ * cannot be rewritten safely is converted on a best-effort basis, so callers
+ * that must not emit such files check the classifier first.
  */
 export async function convertImage(
   input: Buffer,
@@ -30,10 +33,13 @@ export async function convertImage(
   raster: RasterOptions = {},
 ): Promise<ConvertedImage> {
   if (looksLikeSvg(input.subarray(0, 4096).toString('utf8'))) {
-    return {
-      data: Buffer.from(transformSvg(input.toString('utf8'), transform).svg, 'utf8'),
-      format: 'svg',
-    };
+    const source = input.toString('utf8');
+    // `uniform` asks for the v1 color function, for SVG as for rasters.
+    const svg =
+      raster.engine === 'uniform'
+        ? transformSvg(source, transform).svg
+        : (await convertSvg(source, transform)).svg;
+    return { data: Buffer.from(svg, 'utf8'), format: 'svg' };
   }
   const out = await transformRaster(input, transform, raster);
   return { data: out.data, format: out.format };

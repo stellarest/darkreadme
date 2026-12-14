@@ -76,15 +76,41 @@ export interface ImageMetrics {
   /** photoTiles / tiles. */
   photoTileShare: number;
   /**
-   * What the region analysis of the selective raster engine found. Present
-   * for raster images; SVGs are classified without it.
+   * What the region analysis found. Present for raster images and for SVGs
+   * that the selective engine converts; an SVG that goes through the uniform
+   * color function is classified without it.
    */
   regions?: RegionMetrics;
+  /** SVG only: the engine that would convert it. */
+  svg?: SvgEngineMetrics;
   /**
    * The contrast guard: what the dark variant would lose. Measured only for
    * images that would otherwise be converted.
    */
   contrast?: ContrastMetrics;
+}
+
+/** How an SVG would be converted (SPEC 4.3, "SVG images"). */
+export interface SvgEngineMetrics {
+  /**
+   * `selective`: kept regions keep their colors, the rest takes the base
+   * mapping. `uniform`: every color goes through the v1 color function.
+   */
+  engine: 'selective' | 'uniform';
+  /** Why the uniform function is used instead of the selective transform. */
+  fallback?: string;
+  /** Color slots in the markup that reach the output. */
+  slots: number;
+  /** Share of the rendered pixels whose slot could be told. */
+  locatedShare?: number;
+  /** Slots that keep their color. */
+  keptSlots?: number;
+  /**
+   * Selective: light content lying on the transparent canvas is kept whole.
+   * False when a color it shares with content standing on the canvas made
+   * that impossible, and the plain raster rules decided instead.
+   */
+  canvasIslands?: boolean;
 }
 
 /** Results of the contrast guard (SPEC 4.2). */

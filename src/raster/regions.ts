@@ -110,6 +110,11 @@ export const REGION = {
   pictureNearMode: 0.5,
   /** ...unless this share of its pixels differs clearly from a neighbor. */
   pictureTexture: 0.6,
+  /** Canvas islands: none when this much of the image is covered (a panel). */
+  islandCover: 0.6,
+  /** Canvas islands: smallest area, and how far inside its deepest point lies. */
+  islandArea: 64,
+  islandDepth: 3,
   /** Ink this close to a kept region may be its outline or shadow. */
   standaloneDistance: 8,
   /** Share of a picture's outline with no clear step to the ground around it. */
@@ -226,6 +231,13 @@ export interface RegionOptions {
    * into the flat areas around them, which is not texture.
    */
   lossy?: boolean;
+  /**
+   * Keep what lies on the transparent canvas and reads on a dark page as it
+   * is (the light body of a mark, with all it encloses), so that only dark
+   * content standing on the canvas itself is mapped. For images whose
+   * elements can be recolored one by one (SVG); a raster keeps its v2 rules.
+   */
+  canvasIslands?: boolean;
   /**
    * Development aid: when given, the analysis stores its intermediate masks
    * here by name (one byte per pixel), for tools that draw them.
@@ -1212,6 +1224,66 @@ export function analyzeRegions(
     for (let i = 0; i < n; i++) {
       const l = holes.labels[i] as number;
       if (l && fillAs[l]) kind[i] = fillAs[l] as number;
+    }
+  }
+
+  // --- 4d. Canvas islands -----------------------------------------------------
+  // On a transparent canvas the page shows through, so only content that is
+  // too dark to read there needs a new color: dark pixels connected to the
+  // canvas (a wordmark, connectors). Everything else that touches the canvas
+  // reads on the dark page already and is kept whole, with what it encloses:
+  // the dark eyes of a light mascot stay dark on its light face.
+  if (options.canvasIslands && visibleCount < n * REGION.islandCover) {
+    const onCanvas = (i: number): boolean => {
+      const x = i % width;
+      return (
+        (x > 0 && !visible[i - 1]) ||
+        (x + 1 < width && !visible[i + 1]) ||
+        (i >= width && !visible[i - width]) ||
+        (i + width < n && !visible[i + width])
+      );
+    };
+    const standalone = new Uint8Array(n);
+    const queue = new Int32Array(n);
+    let tail = 0;
+    for (let i = 0; i < n; i++) {
+      if (dim[i] && visible[i] && onCanvas(i)) {
+        standalone[i] = 1;
+        queue[tail++] = i;
+      }
+    }
+    for (let head = 0; head < tail; head++) {
+      const i = queue[head] as number;
+      const x = i % width;
+      const y = (i - x) / width;
+      for (const [dx, dy] of NEIGHBORS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const j = ny * width + nx;
+        if (dim[j] && visible[j] && !standalone[j]) {
+          standalone[j] = 1;
+          queue[tail++] = j;
+        }
+      }
+    }
+    const rest = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (visible[i] && !standalone[i]) rest[i] = 1;
+    const islands = labelComponents(rest, width, height, 8);
+    const restDepth = depthInside(rest, width, height, REGION.islandDepth);
+    const touches = new Uint8Array(islands.count + 1);
+    const deep = new Uint8Array(islands.count + 1);
+    for (let i = 0; i < n; i++) {
+      const l = islands.labels[i] as number;
+      if (!l) continue;
+      if (!touches[l] && onCanvas(i)) touches[l] = 1;
+      if ((restDepth[i] as number) >= REGION.islandDepth) deep[l] = 1;
+    }
+    for (let i = 0; i < n; i++) {
+      const l = islands.labels[i] as number;
+      if (l && touches[l] && deep[l] && (islands.areas[l] as number) >= REGION.islandArea) {
+        if (!kind[i]) kind[i] = 1;
+      }
     }
   }
 

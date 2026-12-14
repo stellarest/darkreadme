@@ -1,6 +1,13 @@
 /**
- * SVG transform: rewrite colors in the markup with the same color function
- * the raster transform uses, touching nothing else.
+ * SVG transform: rewrite colors in the markup, touching nothing else.
+ *
+ * Every place where the markup states a color is a *slot*: one color token in
+ * an attribute, a `style` or a stylesheet rule, or one of the blacks that SVG
+ * implies (the default fill, `currentColor`, a `<stop>` or flood without a
+ * color). `rewriteSvg` asks its caller for the new color of every slot, so
+ * the same walk serves the uniform color function (`transformSvg`), the
+ * marker rendering that finds out which pixels a slot paints, and the
+ * selective rewrite that follows from it (`selective.ts`).
  */
 
 import { type ParsedColor, replaceColorsInValue } from '../color/css.js';
@@ -80,6 +87,36 @@ export interface SvgTransformResult {
   unsafe: SvgUnsafeReason[];
 }
 
+/** One place where the markup states (or implies) a color. */
+export interface SvgSlot {
+  /** The color as written, 8-bit sRGB. */
+  rgb: readonly [number, number, number];
+  /** The color has an alpha of its own (`#rrggbbaa`, `rgba()`). */
+  translucent: boolean;
+  /** A gradient stop: it paints blends, never its own color alone. */
+  gradient: boolean;
+  /** The rewrite puts the slot's color into the output. */
+  used: boolean;
+}
+
+export interface SvgRewriteResult extends SvgTransformResult {
+  /** Every color slot, in document order; implied blacks come last. */
+  slots: SvgSlot[];
+  /** A SMIL animation changes a color over time. */
+  animatesColor: boolean;
+}
+
+/** The new color of a slot, or null to leave it exactly as it is written. */
+export type SvgSlotMapper = (
+  rgb: readonly [number, number, number],
+  slot: number,
+) => readonly [number, number, number] | null;
+
+export interface SvgRewriteOptions {
+  /** Attributes to add to the root element when it does not have them. */
+  rootAttributes?: Record<string, string>;
+}
+
 interface Edit {
   start: number;
   end: number;
@@ -110,6 +147,22 @@ function styleDeclares(style: string | undefined, property: string): boolean {
  * SvgParseError when the markup cannot be tokenized.
  */
 export function transformSvg(source: string, transform: DarkTransform): SvgTransformResult {
+  const { svg, themed, unsafe } = rewriteSvg(source, (rgb) =>
+    transform.rgb8(rgb[0], rgb[1], rgb[2]),
+  );
+  return { svg, themed, unsafe };
+}
+
+/**
+ * Rewrite an SVG document, asking `map` for the color of every slot. The
+ * numbering of the slots depends on the document only, so two rewrites of the
+ * same document agree on it.
+ */
+export function rewriteSvg(
+  source: string,
+  map: SvgSlotMapper,
+  options: SvgRewriteOptions = {},
+): SvgRewriteResult {
   const tokens = tokenizeSvg(source);
   const edits: Edit[] = [];
   const unsafe = new Set<SvgUnsafeReason>();
@@ -120,10 +173,34 @@ export function transformSvg(source: string, transform: DarkTransform): SvgTrans
   let stylesheetSetsStopColor = false;
   let stylesheetSetsFloodColor = false;
 
-  const mapColor = (c: ParsedColor) =>
-    transform.rgb8(Math.round(c.r), Math.round(c.g), Math.round(c.b));
-  const mapValue = (value: string) => replaceColorsInValue(value, mapColor);
-  const black = hex(transform.rgb8(0, 0, 0));
+  const slots: SvgSlot[] = [];
+  let animatesColor = false;
+  // What the slots allocated by the current `mapValue` call are.
+  let slotGradient = false;
+  const mapColor = (c: ParsedColor) => {
+    const rgb = [Math.round(c.r), Math.round(c.g), Math.round(c.b)] as const;
+    slots.push({ rgb, translucent: c.alphaText !== null, gradient: slotGradient, used: true });
+    return map(rgb, slots.length - 1);
+  };
+  const mapValue = (value: string, gradient = false) => {
+    slotGradient = gradient;
+    return replaceColorsInValue(value, mapColor);
+  };
+  /** The slots allocated since `from` are not written to the output. */
+  const discardSlots = (from: number) => {
+    for (let k = from; k < slots.length; k++) (slots[k] as SvgSlot).used = false;
+  };
+  /** A black that the markup implies; each gets a slot of its own. */
+  const impliedBlack = (gradient = false): string | null => {
+    slots.push({ rgb: [0, 0, 0], translucent: false, gradient, used: true });
+    const mapped = map([0, 0, 0], slots.length - 1);
+    return mapped ? hex(mapped) : null;
+  };
+  /** ` name="color"` for an implied black, or nothing when it stays implied. */
+  const impliedAttribute = (name: string, gradient = false): string => {
+    const color = impliedBlack(gradient);
+    return color === null ? '' : ` ${name}="${color}"`;
+  };
 
   const noteValue = (value: string) => {
     if (/currentcolor/i.test(value)) usesCurrentColor = true;
@@ -138,14 +215,20 @@ export function transformSvg(source: string, transform: DarkTransform): SvgTrans
       const isCustom = property.startsWith('--');
       if (!CSS_COLOR_PROPERTIES.has(property) && !isCustom) return null;
       noteValue(value);
-      const replaced = mapValue(value);
+      const firstSlot = slots.length;
+      const replaced = mapValue(value, property === 'stop-color');
+      const hasColors = slots.length > firstSlot;
       if (isCustom) {
         // Custom properties are rewritten only when the whole value is one color.
-        if (replaced === value || /\s/.test(value.trim())) return null;
+        if (!hasColors || /\s/.test(value.trim())) {
+          discardSlots(firstSlot);
+          return null;
+        }
       }
-      if (sheet && replaced !== value) stylesheetHasColors = true;
+      if (sheet && hasColors) stylesheetHasColors = true;
       if (sheet && property === 'stop-color') stylesheetSetsStopColor = true;
       if (sheet && property === 'flood-color') stylesheetSetsFloodColor = true;
+      if (!convert) discardSlots(firstSlot);
       return convert ? replaced : null;
     });
     for (const rule of scan.atRules) {
@@ -237,7 +320,7 @@ export function transformSvg(source: string, transform: DarkTransform): SvgTrans
         noteValue(a.value);
         if (a.value.includes('&')) unsafe.add('entity-in-color');
         else if (!insideMask) {
-          const replaced = mapValue(a.value);
+          const replaced = mapValue(a.value, name === 'stop-color');
           if (replaced !== a.value)
             edits.push({ start: a.valueStart, end: a.valueEnd, text: replaced });
         }
@@ -254,6 +337,7 @@ export function transformSvg(source: string, transform: DarkTransform): SvgTrans
       if (target && COLOR_ATTRIBUTES.has(target)) {
         for (const a of token.attrs) {
           if (['values', 'from', 'to'].includes(a.name.toLowerCase())) {
+            animatesColor = true;
             const replaced = mapValue(a.value);
             if (replaced !== a.value)
               edits.push({ start: a.valueStart, end: a.valueEnd, text: replaced });
@@ -293,19 +377,25 @@ export function transformSvg(source: string, transform: DarkTransform): SvgTrans
   // state both on the root so every inheriting element ends up light.
   const rootStyle = attr(root, 'style')?.value;
   let rootInsert = '';
-  if (!attr(root, 'fill') && !styleDeclares(rootStyle, 'fill')) rootInsert += ` fill="${black}"`;
+  if (!attr(root, 'fill') && !styleDeclares(rootStyle, 'fill'))
+    rootInsert += impliedAttribute('fill');
   if (usesCurrentColor && !attr(root, 'color') && !styleDeclares(rootStyle, 'color')) {
-    rootInsert += ` color="${black}"`;
+    rootInsert += impliedAttribute('color');
+  }
+  for (const [name, value] of Object.entries(options.rootAttributes ?? {})) {
+    if (!attr(root, name)) rootInsert += ` ${name}="${value}"`;
   }
   if (rootInsert) edits.push({ start: root.nameEnd, end: root.nameEnd, text: rootInsert });
 
   for (const stop of pendingStops) {
-    if (!stylesheetSetsStopColor)
-      edits.push({ start: stop.nameEnd, end: stop.nameEnd, text: ` stop-color="${black}"` });
+    if (stylesheetSetsStopColor) continue;
+    const text = impliedAttribute('stop-color', true);
+    if (text) edits.push({ start: stop.nameEnd, end: stop.nameEnd, text });
   }
   for (const flood of pendingFloods) {
-    if (!stylesheetSetsFloodColor)
-      edits.push({ start: flood.nameEnd, end: flood.nameEnd, text: ` flood-color="${black}"` });
+    if (stylesheetSetsFloodColor) continue;
+    const text = impliedAttribute('flood-color');
+    if (text) edits.push({ start: flood.nameEnd, end: flood.nameEnd, text });
   }
   for (const { token, inherits } of pendingMasks) {
     if (inherits) unsafe.add('mask-inherits-color');
@@ -332,7 +422,7 @@ export function transformSvg(source: string, transform: DarkTransform): SvgTrans
   }
   svg += source.slice(cursor);
 
-  return { svg, themed, unsafe: [...unsafe].sort() };
+  return { svg, themed, unsafe: [...unsafe].sort(), slots, animatesColor };
 }
 
 /** True when the text looks like an SVG document (used for content sniffing). */
