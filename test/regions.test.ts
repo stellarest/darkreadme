@@ -114,6 +114,34 @@ describe('kept regions: vivid light fills', () => {
     expect(identical(image, out, 30, 30, 100, 100)).toBe(true);
   });
 
+  it('keeps a white label on a fill whole, straight strokes included', () => {
+    // Large white lettering on a pill, on white paper. Round letters have
+    // pale anti-aliased outlines; the stems of "i" and "l" are pure white,
+    // the color of the paper.
+    const TEAL: Rgb = [42, 138, 168];
+    const image = canvas(320, 140);
+    rect(image, 30, 30, 260, 80, TEAL);
+    for (const x of [50, 80, 110]) {
+      rect(image, x, 48, 14, 44, [225, 238, 243]);
+      rect(image, x + 1, 49, 12, 42, WHITE);
+    }
+    for (const x of [140, 160, 180]) rect(image, x, 48, 8, 44, WHITE);
+    const { out } = run(image);
+    expect(identical(image, out, 30, 30, 260, 80)).toBe(true);
+    expect(pixel(out, 5, 5)).toEqual([...base.bg]);
+  });
+
+  it('lets paper show through a fill whose only holes are paper', () => {
+    // The counter of a colored letter, the middle of a ring: on the dark page
+    // they are page, not white.
+    const image = canvas(200, 160);
+    rect(image, 40, 30, 120, 100, [40, 120, 230]);
+    rect(image, 80, 60, 40, 40, WHITE);
+    const { out } = run(image);
+    expect(pixel(out, 100, 80)).toEqual([...base.bg]);
+    expect(pixel(out, 50, 40)).toEqual([40, 120, 230]);
+  });
+
   it('does not let a frame freeze what it frames, thin or thick', () => {
     for (const stroke of [2, 6]) {
       const image = canvas(300, 200);
