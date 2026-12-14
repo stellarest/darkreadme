@@ -32,7 +32,8 @@ photos into negatives and shifts every brand color. darkreadme changes only
 the paper and the ink: white turns into the dark page color, black into the
 light text color, and pastel fills into dark tinted fills. Photos, the brand
 colors of a logo and vivid color chips, together with what they enclose, are
-kept pixel for pixel. Drop shadows are removed instead of turning into glows.
+kept pixel for pixel. Most soft drop shadows are removed instead of turning
+into glows.
 After converting, darkreadme checks that edges which were clearly readable in
 the original still are; if some are lost, it skips the image.
 
@@ -101,22 +102,26 @@ Markdown:
 --write would generate 2 dark variants and rewrite 1 Markdown file.
 ```
 
-| Option             | What it does                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `[paths...]`       | Markdown files, directories or globs to read. Default: `README.md`. Directories are searched recursively.      |
-| `--write`          | Generate the dark variants and rewrite the Markdown.                                                           |
-| `--check`          | Change nothing; exit 1 if a variant is missing or stale or a reference is not rewritten yet.                   |
-| `--no-rewrite`     | Generate the variants (and the record) only; leave the Markdown alone.                                         |
-| `--refresh`        | Regenerate every recorded variant that is in use, for example after upgrading darkreadme.                      |
-| `--include <glob>` | Convert matching images even when the classifier would skip them. Repeatable.                                  |
-| `--exclude <glob>` | Never convert matching images. Repeatable.                                                                     |
-| `--bg <color>`     | Dark background color. Default `#0d1117`, GitHub's dark page.                                                  |
-| `--fg <color>`     | Dark foreground (text) color. Default `#f0f6fc`.                                                               |
-| `--preview [file]` | Write an HTML page showing every image on a light and a dark page, original next to variant, with the reasons. |
-| `--json`           | Print a machine-readable report.                                                                               |
+| Option             | What it does                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[paths...]`       | Markdown files, directories or globs to read. Default: `README.md`. Directories are searched recursively.                                               |
+| `--write`          | Generate the dark variants and rewrite the Markdown.                                                                                                    |
+| `--check`          | Change nothing; exit 1 if a variant is missing or stale or a reference is not rewritten yet.                                                            |
+| `--no-rewrite`     | Generate the variants (and the record) only; leave the Markdown alone.                                                                                  |
+| `--refresh`        | Regenerate every recorded variant that is in use, for example after upgrading darkreadme.                                                               |
+| `--include <glob>` | Convert matching images even when the classifier would skip them. Repeatable.                                                                           |
+| `--exclude <glob>` | Never convert matching images. Repeatable.                                                                                                              |
+| `--bg <color>`     | Dark background color. Default `#0d1117`, GitHub's dark page.                                                                                           |
+| `--fg <color>`     | Dark foreground (text) color. Default `#f0f6fc`.                                                                                                        |
+| `--preview [file]` | Write an HTML page showing every image on a light and a dark page, original next to variant, with the reasons. Default file: `darkreadme-preview.html`. |
+| `--json`           | Print a machine-readable report.                                                                                                                        |
+| `-h`, `--help`     | Show the help.                                                                                                                                          |
+| `-v`, `--version`  | Print the version.                                                                                                                                      |
 
 A glob without a slash matches the file name at any depth, as in
 `.gitignore`: `--exclude "*.svg"`, `--include docs/diagrams/**`.
+`--include` overrides the classifier for everything it matches, photos
+included, so keep the glob narrow.
 
 To leave a single image alone, put this comment before the image or at the
 end of its line:
@@ -130,7 +135,8 @@ end of its line:
 
 A comment on its own line applies to the image on the next line that is not
 blank, so it keeps working when a formatter such as Prettier puts a blank
-line after it.
+line after it. A comment at the end of a line with an image applies to that
+line only.
 
 | Exit code | Meaning                                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------------- |
@@ -174,20 +180,20 @@ yourself is never touched.
 
 ## Reason codes
 
-| Decision | Reason                | Meaning                                                                                                                                                  |
-| -------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                |
-| convert  | `dark-on-transparent` | Transparent background with dark content that would vanish on a dark page.                                                                               |
-| convert  | `forced`              | Matched `--include`.                                                                                                                                     |
-| skip     | `photo`               | Photographic or natural content.                                                                                                                         |
-| skip     | `already-dark`        | The background is already dark.                                                                                                                          |
-| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                          |
-| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                            |
-| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast, or an SVG paints a kept mark and other content with one color. |
-| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                   |
-| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                       |
-| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                  |
-| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                    |
+| Decision | Reason                | Meaning                                                                                                                                                                            |
+| -------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                                          |
+| convert  | `dark-on-transparent` | Transparent background with dark content that would vanish on a dark page.                                                                                                         |
+| convert  | `forced`              | Matched `--include`.                                                                                                                                                               |
+| skip     | `photo`               | Photographic or natural content.                                                                                                                                                   |
+| skip     | `already-dark`        | The background is already dark.                                                                                                                                                    |
+| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                                                    |
+| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                                                      |
+| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast or scramble a color scale, or an SVG paints a kept mark and other content with one color. |
+| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                                             |
+| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                                                 |
+| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                                            |
+| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                                              |
 
 ## GitHub Action
 
@@ -274,7 +280,8 @@ jobs:
    are rewritten in the markup, color by color; darkreadme renders the SVG to
    find out which colors paint kept regions and leaves those as they are.
 4. **Guard.** The variant is compared with the original: if edges that were
-   strong in the original have collapsed, the image is skipped.
+   strong in the original have collapsed, or the steps of a color scale are
+   no longer in order, the image is skipped.
 5. **Rewrite.** Only the bytes of each image reference are replaced. Before a
    file is written, the result is parsed again: if any image reference got
    lost or a new `<picture>` does not read back as intended, the file is left
@@ -304,8 +311,17 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
   image is skipped.
 - **Color scales** (heatmaps, sequential legends) keep their order, but their
   lightness runs the other way: "darker means more" becomes "lighter means
-  more". The dark steps of a scale also end up closer together than they
-  were, because each one is lightened only until it reads.
+  more". When keeping some colors as they are would put the steps of a scale
+  out of order, the whole image is converted without keeping any color: the
+  lightness of every color is inverted, so the steps of the scale look
+  different from the original but stay in order. If even that would not keep
+  the order, the image is skipped (`uncertain`). A scale of fewer than four
+  steps is not recognized as one. The dark steps of a scale can also end up
+  closer together than they were, because each one is lightened only until it
+  reads.
+- **Drop shadows** that fade softly into the paper are removed. The darkest
+  line of a shadow right under an outline can remain as a slightly thicker
+  outline, and a shadow drawn with hard steps is treated like any other gray.
 - **A color that is too dark to read can end up slightly different in two
   places.** A line or a word in such a color is lightened until it reads,
   while a solid swatch of the same color is kept exactly as it is. In the
