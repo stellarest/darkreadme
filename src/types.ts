@@ -48,6 +48,13 @@ export interface ImageMetrics {
   darkShare: number;
   /** Of the visible pixels: share too dark to read on a dark page (L <= 0.45). */
   dimShare: number;
+  /**
+   * Of the dim pixels: share lying in tiles with (almost) nothing readable on
+   * a dark page next to them. High for a black wordmark, low for a shadow or
+   * outline drawn around bright content. Measured on a fixed tile grid, so a
+   * shadow that crosses a tile boundary still counts as partly standalone.
+   */
+  standaloneDimShare: number;
   /** Of the visible pixels: share with noticeable chroma (C >= 0.1). */
   vividShare: number;
   /** Mean OKLab lightness of the visible pixels. */

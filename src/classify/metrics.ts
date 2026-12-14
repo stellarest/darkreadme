@@ -17,6 +17,11 @@ export const LIGHT_L = 0.85;
 export const DARK_L = 0.35;
 export const DIM_L = 0.45;
 export const VIVID_C = 0.1;
+/**
+ * A tile whose visible pixels are at most this share "readable on a dark
+ * page" (lighter than DIM_L) holds dark content that stands on its own.
+ */
+const STANDALONE_READABLE_MAX = 0.1;
 
 // Lightness and chroma of every 5-bit-per-channel color, computed once.
 let binL: Float32Array | null = null;
@@ -57,6 +62,8 @@ export function measure(image: RgbaImage): ImageMetrics {
   let sharp = 0;
   let tiles = 0;
   let photoTiles = 0;
+  let dimTotal = 0;
+  let dimStandalone = 0;
 
   const tileHist = new Uint16Array(4096);
   const touched: number[] = [];
@@ -69,6 +76,7 @@ export function measure(image: RgbaImage): ImageMetrics {
       let tFlat = 0;
       let tSoft = 0;
       let tSharp = 0;
+      let tDim = 0;
       for (let y = ty; y < y1; y++) {
         let i = (y * width + tx) * 4;
         for (let x = tx; x < x1; x++, i += 4) {
@@ -77,7 +85,9 @@ export function measure(image: RgbaImage): ImageMetrics {
           const g = data[i + 1] as number;
           const b = data[i + 2] as number;
           tVisible++;
-          hist[((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)]!++;
+          const bin5 = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+          hist[bin5]!++;
+          if ((L[bin5] as number) <= DIM_L) tDim++;
           const bin = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
           if (tileHist[bin] === 0) touched.push(bin);
           tileHist[bin]!++;
@@ -107,6 +117,8 @@ export function measure(image: RgbaImage): ImageMetrics {
       flat += tFlat;
       soft += tSoft;
       sharp += tSharp;
+      dimTotal += tDim;
+      if (tVisible - tDim <= tVisible * STANDALONE_READABLE_MAX) dimStandalone += tDim;
 
       const tPairs = tFlat + tSoft + tSharp;
       const tilePixels = (y1 - ty) * (x1 - tx);
@@ -235,6 +247,7 @@ export function measure(image: RgbaImage): ImageMetrics {
     lightShare: share(light, visible),
     darkShare: share(dark, visible),
     dimShare: share(dim, visible),
+    standaloneDimShare: share(dimStandalone, dimTotal),
     vividShare: share(vivid, visible),
     meanLightness: share(sumL, visible),
     top8Share: share(top8, visible),

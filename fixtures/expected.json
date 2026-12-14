@@ -16,6 +16,7 @@
   "logo-black-transparent.png": { "decision": "convert", "reason": "dark-on-transparent" },
   "logo-mixed-transparent.png": { "decision": "convert", "reason": "dark-on-transparent" },
   "diagram-black-transparent.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "logo-shadow-transparent.png": { "decision": "skip", "reason": "uncertain" },
   "logo-vivid-transparent.png": { "decision": "skip", "reason": "theme-neutral" },
   "logo-white-transparent.png": { "decision": "skip", "reason": "already-dark" },
   "diagram-dark.png": { "decision": "skip", "reason": "already-dark" },

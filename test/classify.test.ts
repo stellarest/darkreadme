@@ -114,6 +114,32 @@ describe('metrics', () => {
     expect(m.borderTransparentShare).toBe(1);
   });
 
+  it('tells dark content that stands alone from a shadow next to bright content', async () => {
+    const render = async (svg: string) => {
+      const { data, info } = await sharp(Buffer.from(svg))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return measure({ data, width: info.width, height: info.height });
+    };
+    const open = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="128">';
+    // a red block with a black shadow peeking out below and to the right
+    const shadow = await render(
+      `${open}<rect x="38" y="38" width="148" height="56" fill="#000"/>` +
+        `<rect x="32" y="32" width="148" height="56" fill="#e02020"/></svg>`,
+    );
+    expect(shadow.dimShare).toBeGreaterThan(0.1);
+    expect(shadow.standaloneDimShare).toBe(0);
+    // a red mark and, apart from it, a black bar
+    const alone = await render(
+      `${open}<rect x="0" y="32" width="64" height="64" fill="#e02020"/>` +
+        `<rect x="96" y="32" width="160" height="64" fill="#000"/></svg>`,
+    );
+    expect(alone.standaloneDimShare).toBe(1);
+    // nothing dark at all
+    expect((await solid('#e02020')).standaloneDimShare).toBe(0);
+  });
+
   it('separates photographic tiles from compressed hard edges', () => {
     expect(isPhotoTile(0.7, 0.0, 0.2)).toBe(true); // texture
     expect(isPhotoTile(0.7, 0.0, 0.9)).toBe(true); // fine noise around one color
@@ -135,6 +161,7 @@ describe('decide', () => {
     lightShare: 0.9,
     darkShare: 0.05,
     dimShare: 0.05,
+    standaloneDimShare: 1,
     vividShare: 0.02,
     meanLightness: 0.92,
     top8Share: 0.97,
@@ -218,6 +245,14 @@ describe('decide', () => {
       decision: 'skip',
       reason: 'uncertain',
     });
+    // the dark part is a shadow or outline of bright content, which already
+    // reads on a dark page: inverting it would only damage the image
+    expect(
+      with_({ ...floating, dimShare: 0.55, darkShare: 0.4, standaloneDimShare: 0.4 }),
+    ).toMatchObject({ decision: 'skip', reason: 'uncertain' });
+    expect(
+      with_({ ...floating, dimShare: 0.55, darkShare: 0.4, standaloneDimShare: 0.95 }),
+    ).toMatchObject({ decision: 'convert', reason: 'dark-on-transparent' });
     // some dark content and many colors: not clearly a logo
     expect(with_({ ...floating, dimShare: 0.3, darkShare: 0.3, top8Share: 0.5 })).toMatchObject({
       decision: 'skip',

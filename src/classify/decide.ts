@@ -30,6 +30,12 @@ export const THRESHOLDS = {
   dimConvertLogo: 0.25,
   /** Share of pixels in the 8 most common colors that makes a "flat logo". */
   logoPalette: 0.9,
+  /**
+   * Floating content: share of the dark pixels that must stand on their own
+   * (no readable content in the same tile). Below it the dark part is likely
+   * a shadow or outline of bright content, which already works on a dark page.
+   */
+  standalone: 0.6,
   /** Floating content: dim share up to which it reads fine on a dark page. */
   dimNeutral: 0.08,
   /** Opaque content: share of the border that must be light / dark. */
@@ -98,6 +104,7 @@ export function decide(m: ImageMetrics): Classification {
       const strength = Math.min(
         ramp(m.dimShare, THRESHOLDS.dimConvertLogo, 0.8),
         1 - ramp(m.lightShare, 0, 0.1),
+        ramp(m.standaloneDimShare, THRESHOLDS.standalone, 0.9),
       );
       return convert('dark-on-transparent', (0.5 + 0.5 * strength) * clean);
     }

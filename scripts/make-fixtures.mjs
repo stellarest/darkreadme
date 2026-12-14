@@ -535,6 +535,20 @@ async function main() {
       .png()
       .toBuffer(),
   );
+  // A vivid logo with a hard black drop shadow: it already reads on a dark
+  // page, and inverting the shadow would only damage it.
+  await save(
+    'logo-shadow-transparent.png',
+    await render(
+      svgDoc(
+        420,
+        108,
+        `<g transform="translate(6,6)">${wordmark('#0a0a0a')}</g>${wordmark('#e02020')}`,
+      ),
+    )
+      .png()
+      .toBuffer(),
+  );
   await save(
     'diagram-black-transparent.png',
     await render(svgDoc(640, 400, flowchart({ bg: null, fill: 'none' })))
