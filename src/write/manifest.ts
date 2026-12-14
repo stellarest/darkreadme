@@ -22,7 +22,7 @@ export const MANIFEST_FORMAT = 1;
  * decision as well: an image whose source and variant still match it is not
  * classified again.
  */
-export const ENGINE_VERSIONS = { raster: 'raster-selective-3', svg: 'svg-selective-1' } as const;
+export const ENGINE_VERSIONS = { raster: 'raster-selective-4', svg: 'svg-selective-2' } as const;
 
 export interface VariantSettings {
   /** Lowercase `#rrggbb`. */

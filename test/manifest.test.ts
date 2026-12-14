@@ -25,7 +25,7 @@ const record = (source: string): VariantRecord => ({
   variantSha256: H2,
   settings: { bg: '#0d1117', fg: '#f0f6fc' },
   tool: '0.0.0',
-  engine: 'raster-selective-3',
+  engine: 'raster-selective-4',
 });
 
 const temp: string[] = [];
@@ -46,7 +46,7 @@ describe('manifest serialization', () => {
     ]);
     // same content, different insertion and property order
     const shuffled: VariantRecord = {
-      engine: 'raster-selective-3',
+      engine: 'raster-selective-4',
       tool: '0.0.0',
       settings: { fg: '#f0f6fc', bg: '#0d1117' },
       variantSha256: H2,
@@ -78,7 +78,7 @@ describe('manifest serialization', () => {
     const text = serializeManifest({ variants });
     expect(text.match(/"classified"/g)).toHaveLength(1);
     expect(text).toContain(
-      '"engine": "raster-selective-3",\n      "classified": {\n        "reason": "light-background",\n        "confidence": 0.93\n      }',
+      '"engine": "raster-selective-4",\n      "classified": {\n        "reason": "light-background",\n        "confidence": 0.93\n      }',
     );
     const parsed = parseManifest(text).variants;
     expect(parsed.get('a.dark.png')?.classified).toBeUndefined();
