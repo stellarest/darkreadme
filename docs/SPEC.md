@@ -139,7 +139,10 @@ Required properties:
 - Pastel fills (mostly white) become dark tinted fills. Vivid colors keep
   their color instead of turning muddy.
 - `hue'` is the pure hue, lifted only when it is too dark to read on the dark
-  page (pure blue, deep purple, dark red). The lift is continuous.
+  page (pure blue, deep purple, dark red), and only as far as needed: up to a
+  contrast of 4.5:1 against `--bg`, no further. The lift is continuous. A
+  color that already reads on the dark page is not changed, so a line and a
+  solid swatch of the same color stay the same color.
 - The working space (encoded or linear sRGB, or a perceptual space for the
   lift) is chosen by evidence on the fixtures; clean text edges decide.
 
@@ -156,7 +159,10 @@ must not change at all, including whatever sits on top of it:
 Rules for kept regions:
 
 - Enclosure is size-limited, so a thin colored frame around a whole diagram
-  does not freeze the diagram.
+  does not freeze the diagram. A small light hole fully enclosed by one kept
+  vivid shape (the center of a ring-shaped mark, the counter of a letter) is
+  part of that shape and is kept; a large hole (a donut chart, an outlined
+  box) is paper.
 - A picture-like region is kept only when it separates cleanly from the paper.
   If it does not, the image is skipped (`mixed-content`). A picture must never
   be partly transformed.
@@ -199,8 +205,12 @@ should not be much larger than its source.
   are kept, and each color occurrence in the markup is mapped to the pixels it
   paints. An occurrence that paints kept areas keeps its color; every other
   occurrence goes through the base color mapping.
+- When one color occurrence paints both kept areas and changed areas to a
+  substantial degree (one CSS class shared by a logo mark and its text), the
+  SVG is skipped with that reason, unless the occurrence can be split safely
+  per element. Changing part of a mark is worse than leaving the image alone.
 - When that mapping cannot be established reliably for an SVG (gradients,
-  patterns, one style rule painting many unrelated places), the SVG falls back
+  patterns), the SVG falls back
   to a per-color function that pulls vivid colors to a middle lightness, which
   keeps text on vivid fills readable. An SVG and a PNG of the same drawing
   therefore need not match exactly.
@@ -230,6 +240,8 @@ should not be much larger than its source.
 - `alt` and `title` are HTML-escaped. `srcset` values are percent-encoded where
   needed (spaces and commas are separators in `srcset`).
 - The same image referenced from several Markdown files is generated once.
+- A recorded variant whose file no longer exists and that no Markdown file
+  refers to is dropped from the record on the next `--write`.
 - darkreadme records what it generated (source hash, settings hash, output
   path) so that it can detect stale variants, regenerate only what changed, and
   tell its own files from the author's. The mechanism (manifest file or
@@ -263,7 +275,8 @@ darkreadme [paths...]     dry run (default): report, change nothing, exit 0
 ```
 
 Inline opt-out: an HTML comment `<!-- darkreadme-ignore -->` on the same line
-as, or the line before, an image reference.
+as an image reference, or on the nearest non-blank line before it (formatters
+such as Prettier insert a blank line after a comment).
 
 ## 6. Technology
 
