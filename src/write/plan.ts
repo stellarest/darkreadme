@@ -191,12 +191,21 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
     const path = resolve(cwd, ref.file);
     const root = repositoryRootOf(path, cwd, options.root);
     const image = images.get(ref.image);
+    // The dark image a darkreadme <picture> points to now: still in use
+    // unless the srcset is about to change.
+    let pointsTo: string | null = null;
     if (ref.picture) {
       const dark = resolveSource(ref.picture.srcset, path, root);
       if (dark.type === 'local' || dark.type === 'missing')
-        referenced.add(`${root}\0${manifestKey(posixRelative(root, dark.path))}`);
+        pointsTo = `${root}\0${manifestKey(posixRelative(root, dark.path))}`;
     }
-    if (!image?.absolutePath) continue;
+    const keepsPointing = () => {
+      if (pointsTo !== null) referenced.add(pointsTo);
+    };
+    if (!image?.absolutePath) {
+      keepsPointing();
+      continue;
+    }
 
     let target: string;
     let srcset: string;
@@ -205,27 +214,33 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
       srcset = srcsetUrl(siblingVariantUrl(ref.src, basename(target)));
     } else if (ref.decision === 'convert') {
       const variant = variantPlan(image, root);
-      if (variant.status === 'blocked') continue;
+      if (variant.status === 'blocked') {
+        keepsPointing();
+        continue;
+      }
       target = variant.variant;
       srcset = srcsetUrl(generatedVariantUrl(ref.src));
     } else {
       if (ref.picture)
         kept.push({ file: ref.file, line: ref.line, image: ref.image, reason: ref.reason });
+      keepsPointing();
       continue;
     }
-    if (!options.rewrite) continue;
+    if (!options.rewrite || (ref.picture && ref.picture.srcset === srcset)) {
+      keepsPointing();
+      continue;
+    }
 
     const file = filePlan(path, root);
     const common = { line: ref.line, image: ref.image, target, srcset };
     if (ref.picture) {
-      if (ref.picture.srcset !== srcset)
-        file.edits.push({
-          ...common,
-          start: ref.picture.srcsetStart,
-          end: ref.picture.srcsetEnd,
-          text: escapeAttribute(srcset),
-          kind: 'srcset',
-        });
+      file.edits.push({
+        ...common,
+        start: ref.picture.srcsetStart,
+        end: ref.picture.srcsetEnd,
+        text: escapeAttribute(srcset),
+        kind: 'srcset',
+      });
     } else {
       const img =
         ref.kind === 'html'
