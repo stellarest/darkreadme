@@ -1,0 +1,21 @@
+name: darkreadme
+
+# The README uses darkreadme for its own images: run this repository's
+# action against it, the way a user's workflow would.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: README images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          mode: check
