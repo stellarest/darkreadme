@@ -1,6 +1,10 @@
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.dark.png"><img src="docs/images/logo.png" alt="darkreadme" width="380"></picture>
 
+[![npm version](https://img.shields.io/npm/v/darkreadme)](https://www.npmjs.com/package/darkreadme)
+[![CI](https://github.com/stellarest/darkreadme/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/stellarest/darkreadme/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/npm/l/darkreadme)](LICENSE)
+
 **Dark-mode versions of your README images, in one command.**
 
 ![A light architecture diagram on the left and the dark variant darkreadme made from it on the right, both on a dark page](docs/images/hero.png) <!-- darkreadme-ignore -->
