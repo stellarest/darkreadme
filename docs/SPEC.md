@@ -184,8 +184,11 @@ same order or in exactly the reverse order, never folded (part kept, part
 mapped, so that a middle value becomes the lightest). darkreadme finds ramps
 in the original, that is chains of similar colors whose lightness runs in one
 direction, whether they are flat cells separated by gaps or a continuous
-gradient, and checks them in the result. If a ramp is no longer monotonic, the
-image is skipped with that reason. A reader must never be led to misread data.
+gradient, and checks them in the result. If a ramp is no longer monotonic,
+darkreadme tries once more with a uniform lightness inversion (every tone
+mapped by the same rule, no kept regions), which reverses a ramp without
+folding it. If the result of that still fails a guard, the image is skipped
+with that reason. A reader must never be led to misread data.
 
 **Contrast guard.** After the transform, content that was clearly readable in
 the original must still be readable. If edges that were strong in the original
