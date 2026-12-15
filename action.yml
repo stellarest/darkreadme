@@ -49,8 +49,13 @@ runs:
             exit 2
             ;;
         esac
+        # Install the requested version outside the workspace and run it from
+        # there. `npx darkreadme@<version>` would run the checked-out project
+        # instead when the workspace is darkreadme itself at that version.
+        prefix="$RUNNER_TEMP/darkreadme-action"
+        npm install --prefix "$prefix" --no-save --no-audit --no-fund --loglevel=error "darkreadme@${DARKREADME_VERSION}"
         # Inputs are split on whitespace like a command line, but globs are
         # passed to darkreadme as they are, not expanded by the shell.
         set -f
         # shellcheck disable=SC2086
-        npx --yes "darkreadme@${DARKREADME_VERSION}" "$flag" $DARKREADME_ARGS $DARKREADME_PATHS
+        "$prefix/node_modules/.bin/darkreadme" "$flag" $DARKREADME_ARGS $DARKREADME_PATHS
