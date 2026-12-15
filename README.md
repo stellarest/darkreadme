@@ -222,7 +222,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: stellarest/darkreadme@v0.1.0
         with:
           mode: check
@@ -247,11 +247,11 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: stellarest/darkreadme@v0.1.0
         with:
           mode: write
-      - uses: peter-evans/create-pull-request@v7
+      - uses: peter-evans/create-pull-request@v8
         with:
           branch: darkreadme/update
           commit-message: 'docs: update dark-mode README images'

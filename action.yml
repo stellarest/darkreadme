@@ -30,9 +30,13 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: ${{ inputs.node-version }}
+        # The action installs nothing from the workspace: never cache the
+        # caller's dependencies, even when its package.json names a
+        # package manager.
+        package-manager-cache: false
     - name: Run darkreadme
       shell: bash
       env:
