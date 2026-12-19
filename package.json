@@ -1,6 +1,6 @@
 {
   "name": "darkreadme",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Dark-mode versions of your README images, in one command: generates dark variants and switches them per theme with <picture>.",
   "keywords": [
     "readme",
