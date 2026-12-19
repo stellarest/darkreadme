@@ -260,6 +260,38 @@ should not be much larger than its source.
   metadata embedded in the output) is an implementation decision; it must not
   rely on anything outside the repository.
 
+#### Files that other tools also read
+
+GitHub is not always the only reader of a Markdown file. Doxygen does not know
+`<picture>` or `<source>` and prints them as text (checked with 1.9.8), so a
+rewritten README that is also the Doxygen main page comes out damaged there.
+Principle 1 applies to the whole file, not only to the image.
+
+- darkreadme looks for Doxygen configuration files in the tree it works in: a
+  file whose name is `Doxyfile`, starts with `Doxyfile.` or ends in
+  `.doxyfile` (case-insensitive), outside dependency and build directories.
+- A Markdown file is a **Doxygen input** when a configuration names it in
+  `USE_MDFILE_AS_MAINPAGE` or in `INPUT`, or when `INPUT` names a directory
+  that contains it (its subdirectories too when `RECURSIVE = YES`) and
+  `FILE_PATTERNS` is empty or has a pattern that matches the file. An empty
+  `INPUT` means the directory of the configuration file. Relative paths are
+  read against the directory of the configuration file. Line continuations
+  (`\`), `+=`, quoted values and `#` comments are understood. When a value
+  cannot be resolved with certainty, the file counts as an input.
+- For a Doxygen input, darkreadme still generates the variants but **does not
+  rewrite the references in that file**. The report names the file, the
+  configuration that reads it and the reason, and says how to go ahead anyway.
+  `--allow-doxygen` rewrites such files like any other.
+- `--check` does not fail on a reference that was left alone for this reason.
+  Missing and stale variants still fail.
+- If a Doxygen input already contains a `<picture>` that darkreadme wrote, the
+  report warns that Doxygen prints it as text. It is not undone.
+- When a Doxygen configuration exists but does not name a file that is being
+  rewritten, the report carries one note per configuration: a docs build may
+  still hand the file to Doxygen (for example through a generated copy), and
+  the user is told what `<picture>` does there. The rewrite goes ahead.
+- All of this reads files only. No Doxygen is run, nothing is fetched.
+
 ### 4.5 Report
 
 - Terminal summary: one line per image with decision, reason and confidence,
@@ -282,6 +314,7 @@ darkreadme [paths...]     dry run (default): report, change nothing, exit 0
   --bg <color>            dark background color (default #0d1117)
   --fg <color>            dark foreground color (default #f0f6fc)
   --no-rewrite            generate variants only, leave Markdown alone
+  --allow-doxygen         also rewrite Markdown files that a Doxygen configuration reads
   --preview [file]        write the HTML preview
   --json                  machine-readable report
 ```
@@ -311,7 +344,9 @@ such as Prettier insert a blank line after a comment).
 
 - How `<picture>` behaves when the GitHub theme differs from the OS theme.
 - How the npm package page renders the rewritten README (npm has no dark
-  theme; the light image must be what shows there).
+  theme; the light image must be what shows there). Verified with 0.1.0: npm
+  keeps `<picture>` but wraps the `<img>` in a link, so the `<source>` is
+  ignored and the original image shows.
 - GitHub mobile apps.
 - Whether a root-relative `srcset` (`/docs/logo.dark.png`) is resolved against
   the repository the way a root-relative `src` is.
