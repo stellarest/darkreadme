@@ -26,6 +26,8 @@ Dark-mode versions of your README images, in one command. Without --write or
   --check                 exit 1 if a variant is missing or stale or a reference is not
                           rewritten yet; change nothing (for CI)
   --no-rewrite            variants and generation record only, leave the Markdown alone
+  --allow-doxygen         also rewrite Markdown files that a Doxygen configuration reads
+                          (Doxygen prints <picture> as text; they are left alone by default)
   --refresh               regenerate every recorded variant that is in use
   --include <glob>        force-convert matching images even if the classifier would skip
   --exclude <glob>        never convert matching images
@@ -108,6 +110,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
         write: { type: 'boolean' },
         check: { type: 'boolean' },
         'no-rewrite': { type: 'boolean' },
+        'allow-doxygen': { type: 'boolean' },
         refresh: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
@@ -159,6 +162,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       exclude: values.exclude ?? [],
       mode,
       rewrite: !values['no-rewrite'],
+      allowDoxygen: values['allow-doxygen'] ?? false,
       refresh: values.refresh ?? false,
       colors,
       toolVersion: version(),

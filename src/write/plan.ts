@@ -7,6 +7,7 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import type { DoxygenReader } from '../discover/doxygen.js';
 import { posixRelative, resolveSource } from '../discover/resolve.js';
 import { repositoryRootOf, type ImageReport, type Report } from '../run.js';
 import {
@@ -109,6 +110,43 @@ export interface Plan {
   kept: { file: string; line: number; image: string; reason: string }[];
   /** References that cannot be rewritten, with the reason. */
   problems: string[];
+  /**
+   * References left as they are because their Markdown file is a Doxygen
+   * input (SPEC 4.4). They are not pending changes: `--check` passes them.
+   */
+  held: HeldReference[];
+  doxygen: DoxygenPlan;
+}
+
+export interface HeldReference {
+  file: string;
+  line: number;
+  image: string;
+  /** What the rewrite would have been. */
+  kind: Edit['kind'];
+  reason: 'doxygen-input';
+}
+
+export interface DoxygenReaderReport {
+  /** Relative to the working directory; null when the search for configurations stopped early. */
+  config: string | null;
+  reason: string;
+}
+
+export interface DoxygenPlan {
+  /** Configuration files found in the repositories worked in, relative to the working directory. */
+  configs: string[];
+  /** Processed Markdown files that a configuration reads. */
+  inputs: {
+    file: string;
+    readers: DoxygenReaderReport[];
+    /** True with `--allow-doxygen`: rewritten like any other file. */
+    rewrite: boolean;
+  }[];
+  /** darkreadme `<picture>`s already in a Doxygen input (left as they are). */
+  pictures: { file: string; line: number; image: string }[];
+  /** Configurations that do not read a Markdown file that is being rewritten. */
+  notes: { config: string; files: string[] }[];
 }
 
 export interface PlanOptions {
@@ -120,6 +158,15 @@ export interface PlanOptions {
   refresh: boolean;
   /** Rewrite Markdown (false for `--no-rewrite`). */
   rewrite: boolean;
+  /** Doxygen configurations: what reads each processed Markdown file (absolute paths). */
+  doxygen?: {
+    /** Absolute paths of the configuration files found, per repository root. */
+    configs: ReadonlyMap<string, readonly string[]>;
+    /** Absolute Markdown path to the configurations that read it. */
+    readers: ReadonlyMap<string, readonly DoxygenReader[]>;
+    /** `--allow-doxygen`: rewrite Doxygen inputs too. */
+    allow: boolean;
+  };
 }
 
 function lstatKind(path: string): 'file' | 'other' | null {
@@ -138,7 +185,13 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
   const files = new Map<string, FilePlan>();
   const kept: Plan['kept'] = [];
   const problems: string[] = [];
+  const held: HeldReference[] = [];
+  const pictures: DoxygenPlan['pictures'] = [];
   const referenced = new Set<string>(); // `${root}\0${key}`
+  const doxygen = options.doxygen;
+  const readersOf = (path: string) => doxygen?.readers.get(path) ?? [];
+  /** A Doxygen input that is not rewritten. */
+  const holds = (path: string) => !doxygen?.allow && readersOf(path).length > 0;
 
   const variantPlan = (image: ImageReport, root: string): VariantPlan => {
     const source = image.absolutePath as string;
@@ -200,6 +253,8 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
     const path = resolve(cwd, ref.file);
     const root = repositoryRootOf(path, cwd, options.root);
     const image = images.get(ref.image);
+    if (ref.picture && holds(path))
+      pictures.push({ file: ref.file, line: ref.line, image: ref.image });
     // The dark image a darkreadme <picture> points to now: still in use
     // unless the srcset is about to change.
     let pointsTo: string | null = null;
@@ -236,6 +291,17 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
       continue;
     }
     if (!options.rewrite || (ref.picture && ref.picture.srcset === srcset)) {
+      keepsPointing();
+      continue;
+    }
+    if (holds(path)) {
+      held.push({
+        file: ref.file,
+        line: ref.line,
+        image: ref.image,
+        kind: ref.picture ? 'srcset' : 'wrap',
+        reason: 'doxygen-input',
+      });
       keepsPointing();
       continue;
     }
@@ -307,15 +373,44 @@ export function buildPlan(report: Report, options: PlanOptions): Plan {
     }
   }
 
+  const rewritten = [...files.values()].filter((file) => file.edits.length > 0);
+  const relativeConfig = (config: string | null) =>
+    config === null ? null : posixRelative(cwd, config);
+  const inputs: DoxygenPlan['inputs'] = [];
+  for (const file of report.files) {
+    const readers = readersOf(resolve(cwd, file));
+    if (readers.length > 0)
+      inputs.push({
+        file,
+        readers: readers.map((r) => ({ config: relativeConfig(r.config), reason: r.reason })),
+        rewrite: doxygen?.allow ?? false,
+      });
+  }
+  const notes: DoxygenPlan['notes'] = [];
+  for (const [root, configs] of doxygen?.configs ?? []) {
+    for (const config of configs) {
+      const unread = rewritten
+        .filter((file) => file.root === root)
+        .filter((file) => !readersOf(file.path).some((r) => r.config === config))
+        .map((file) => file.file);
+      if (unread.length > 0) notes.push({ config: posixRelative(cwd, config), files: unread });
+    }
+  }
+  const allConfigs = [...(doxygen?.configs.values() ?? [])]
+    .flat()
+    .map((config) => posixRelative(cwd, config));
+
   return {
     settings: options.settings,
     rewrite: options.rewrite,
     variants: [...variants.values()],
-    files: [...files.values()].filter((file) => file.edits.length > 0),
+    files: rewritten,
     unreferenced: unreferenced.sort(),
     pruned: pruned.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     kept,
     problems,
+    held,
+    doxygen: { configs: [...new Set(allConfigs)].sort(), inputs, pictures, notes },
   };
 }
 

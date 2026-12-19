@@ -34,13 +34,29 @@ export type { ImageReference, CompactPicture } from './discover/markdown.js';
 export { tokenizeHtml, readTag } from './discover/html.js';
 export type { HtmlToken, HtmlTag, HtmlAttribute } from './discover/html.js';
 export { resolveSource, findDarkSibling, findRepositoryRoot } from './discover/resolve.js';
+export {
+  DoxygenConfigs,
+  findDoxygenConfigs,
+  readDoxygenConfig,
+  doxygenReadsFile,
+  isDoxygenConfigName,
+} from './discover/doxygen.js';
+export type { DoxygenConfig, DoxygenReader, DoxygenSearch } from './discover/doxygen.js';
 export { run, collectMarkdownFiles } from './run.js';
 export type { Report, ImageReport, ReferenceReport, RunOptions } from './run.js';
 export { formatText, formatJson, formatChanges } from './report.js';
 export { execute, settingsOf } from './write/index.js';
 export type { ExecuteOptions, Execution, Mode } from './write/index.js';
 export { buildPlan, pendingChanges } from './write/plan.js';
-export type { Plan, VariantPlan, VariantStatus, FilePlan, PlannedEdit } from './write/plan.js';
+export type {
+  Plan,
+  VariantPlan,
+  VariantStatus,
+  FilePlan,
+  PlannedEdit,
+  HeldReference,
+  DoxygenPlan,
+} from './write/plan.js';
 export { applyPlan } from './write/apply.js';
 export type { ApplyResult } from './write/apply.js';
 export {

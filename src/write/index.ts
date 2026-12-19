@@ -6,6 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { ClassifiedImage } from '../classify/index.js';
+import { DoxygenConfigs, type DoxygenReader } from '../discover/doxygen.js';
 import { createDarkTransform, DEFAULT_BG, DEFAULT_FG, type Rgb8 } from '../color/transform.js';
 import { probeRaster } from '../raster/probe.js';
 import {
@@ -37,6 +38,11 @@ export interface ExecuteOptions extends RunOptions {
   rewrite: boolean;
   /** Regenerate every recorded variant that is in use. */
   refresh: boolean;
+  /**
+   * `--allow-doxygen`: rewrite Markdown files that a Doxygen configuration
+   * reads too. Default false: such files are left as they are (SPEC 4.4).
+   */
+  allowDoxygen?: boolean;
   colors: { bg: Rgb8; fg: Rgb8 };
   toolVersion: string;
 }
@@ -132,6 +138,15 @@ export async function execute(options: ExecuteOptions): Promise<Execution> {
     ...(variants ? { variants } : {}),
   });
   const settings = settingsOf(options.colors);
+  // Doxygen configurations, searched from the same root as the generation record.
+  const doxygenConfigs = new DoxygenConfigs();
+  const configs = new Map<string, readonly string[]>();
+  const readers = new Map<string, readonly DoxygenReader[]>();
+  for (const file of files) {
+    const root = repositoryRootOf(file, cwd, options.root);
+    if (!configs.has(root)) configs.set(root, doxygenConfigs.search(root).configs);
+    readers.set(file, doxygenConfigs.readers(file, root));
+  }
   const plan = buildPlan(report, {
     cwd,
     ...(options.root ? { root: options.root } : {}),
@@ -139,6 +154,7 @@ export async function execute(options: ExecuteOptions): Promise<Execution> {
     settings,
     refresh: options.refresh,
     rewrite: options.rewrite,
+    doxygen: { configs, readers, allow: options.allowDoxygen ?? false },
   });
   const pending = pendingChanges(plan);
   const result =

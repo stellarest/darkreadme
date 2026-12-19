@@ -2,7 +2,7 @@
 
 import type { ImageReport, Report } from './run.js';
 import type { Execution, Mode } from './write/index.js';
-import type { VariantStatus } from './write/plan.js';
+import type { DoxygenReaderReport, Plan, VariantStatus } from './write/plan.js';
 
 const HEADERS: Record<Mode, string> = {
   'dry-run': 'dry run: nothing is written',
@@ -53,6 +53,61 @@ const STATUS_TEXT: Record<VariantStatus, string> = {
 };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const readerText = (readers: readonly DoxygenReaderReport[]) =>
+  readers.map((r) => (r.config === null ? r.reason : `${r.config}: ${r.reason}`)).join('; ');
+
+/** The Doxygen part of the report (SPEC 4.4). Empty when there is nothing to say. */
+function doxygenLines(plan: Plan, mode: Mode): string[] {
+  const { doxygen, held } = plan;
+  const lines: string[] = [];
+  const readersOf = (file: string) => doxygen.inputs.find((i) => i.file === file)?.readers ?? [];
+  if (held.length > 0) {
+    lines.push('', 'Doxygen input, not rewritten (Doxygen prints <picture> as text):');
+    for (const file of [...new Set(held.map((h) => h.file))]) {
+      const at = [...new Set(held.filter((h) => h.file === file).map((h) => h.line))];
+      lines.push(
+        `  ${file} (${at.length > 1 ? 'lines' : 'line'} ${at.join(', ')}): ${readerText(readersOf(file))}`,
+      );
+    }
+    lines.push(
+      `  The dark variants are still ${mode === 'write' ? 'generated' : 'made by --write'}. Leave it so, rewrite anyway with`,
+      '  --allow-doxygen, or skip an image with <!-- darkreadme-ignore -->.',
+    );
+  }
+  if (doxygen.pictures.length > 0) {
+    lines.push('', 'Warning: Doxygen prints these darkreadme <picture>s as text:');
+    for (const p of doxygen.pictures)
+      lines.push(`  ${p.file}:${p.line}: ${p.image} (${readerText(readersOf(p.file))})`);
+    lines.push(
+      '  They are left as they are. Undo them by hand if the Doxygen output matters,',
+      '  or run with --allow-doxygen to keep them without this warning.',
+    );
+  }
+  const allowed = doxygen.inputs.filter(
+    (input) => input.rewrite && plan.files.some((file) => file.file === input.file),
+  );
+  for (const input of allowed)
+    lines.push(
+      '',
+      `Note: ${input.file} is a Doxygen input (${readerText(input.readers)});`,
+      '  rewritten anyway because of --allow-doxygen. Doxygen prints <picture> as text.',
+    );
+  for (const note of doxygen.notes)
+    lines.push(
+      '',
+      `Note: ${note.config} does not read ${note.files.join(', ')}. If a docs build still hands`,
+      '  it to Doxygen (as a generated copy, for example), <picture> shows up there as text.',
+    );
+  return lines;
+}
+
+/** The end of the summary line when Doxygen inputs were left alone. */
+function heldSuffix(plan: Plan): string {
+  const files = new Set(plan.held.map((h) => h.file)).size;
+  if (files === 0) return '';
+  return ` ${plural(files, 'Doxygen input')} left as ${files === 1 ? 'it is' : 'they are'}.`;
+}
 
 /** The part of the report about files: what `--write` would do, or did. */
 export function formatChanges(execution: Execution, mode: Mode): string {
@@ -111,6 +166,7 @@ export function formatChanges(execution: Execution, mode: Mode): string {
     lines.push('', 'Not rewritten:');
     for (const problem of plan.problems) lines.push(`  ${problem}`);
   }
+  lines.push(...doxygenLines(plan, mode));
 
   lines.push('');
   const generate = plan.variants.filter((v) => v.generate).length;
@@ -126,23 +182,26 @@ export function formatChanges(execution: Execution, mode: Mode): string {
     ];
     const wrote = result.generated.length + result.rewritten.length + result.records.length;
     lines.push(
-      wrote > 0
+      (wrote > 0
         ? `Wrote ${done[0]}, rewrote ${done[1]}${result.records.length > 0 ? `, updated ${result.records.join(', ')}` : ''}.`
         : result.errors.length > 0
           ? 'Nothing was written.'
-          : 'Nothing to write: everything is up to date.',
+          : 'Nothing to write: everything is up to date.') + heldSuffix(plan),
     );
   } else if (mode === 'check') {
-    if (pending.length === 0) lines.push('Up to date.');
+    if (pending.length === 0) lines.push(`Up to date.${heldSuffix(plan)}`);
     else {
       lines.push('Out of date:');
       for (const item of pending) lines.push(`  ${item}`);
-      lines.push(`${plural(pending.length, 'change')} pending; run darkreadme --write.`);
+      lines.push(
+        `${plural(pending.length, 'change')} pending; run darkreadme --write.${heldSuffix(plan)}`,
+      );
     }
-  } else if (generate + planned === 0) lines.push('Nothing to write: everything is up to date.');
+  } else if (generate + planned === 0)
+    lines.push(`Nothing to write: everything is up to date.${heldSuffix(plan)}`);
   else
     lines.push(
-      `--write would generate ${plural(generate, 'dark variant')} and rewrite ${plural(planned, 'Markdown file')}.`,
+      `--write would generate ${plural(generate, 'dark variant')} and rewrite ${plural(planned, 'Markdown file')}.${heldSuffix(plan)}`,
     );
   return lines.join('\n') + '\n';
 }
@@ -176,6 +235,8 @@ export function formatJson(
     pruned: execution.plan.pruned.map((entry) => entry.path),
     kept: execution.plan.kept,
     problems: execution.plan.problems,
+    held: execution.plan.held,
+    doxygen: execution.plan.doxygen,
     pending: execution.pending,
     ...(execution.result ? { result: execution.result } : {}),
   };
@@ -193,7 +254,14 @@ export function formatJson(
           delete portable.absolutePath;
           return portable;
         }),
-        references: report.references,
+        references: execution
+          ? report.references.map((ref) => {
+              const held = execution.plan.held.some(
+                (h) => h.file === ref.file && h.line === ref.line && h.image === ref.image,
+              );
+              return held ? { ...ref, held: 'doxygen-input' } : ref;
+            })
+          : report.references,
         ...(changes ? { changes } : {}),
       },
       null,
