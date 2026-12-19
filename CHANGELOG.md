@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.1 — 2026-12-20
+
+- Markdown files that a Doxygen configuration reads (through `INPUT` or
+  `USE_MDFILE_AS_MAINPAGE`) are no longer rewritten, because Doxygen prints
+  `<picture>` as text. Their dark variants are still generated, and the
+  report names the file, the configuration that reads it and why. `--check`
+  does not fail on these references. A darkreadme `<picture>` already in such
+  a file gets a warning and is left as it is.
+- `--allow-doxygen` rewrites those files anyway.
+- `--json` adds `changes.held`, `changes.doxygen` and a `held` field on the
+  references that were left alone. Existing fields are unchanged.
+- The image engines are unchanged: every decision and every variant is the
+  same as in 0.1.0.
+
 ## 0.1.0 — 2026-12-15
 
 First release.

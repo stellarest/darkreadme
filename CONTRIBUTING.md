@@ -33,6 +33,9 @@ npm run typecheck    # type-check src/ and test/
 node dist/cli.js     # run the CLI after a build (dry run)
 ```
 
+Inside this repository `npx darkreadme` runs the local project, not the
+package from npm, so use `node dist/cli.js`.
+
 The specification is [docs/SPEC.md](docs/SPEC.md). Read it before changing
 behavior. Its principles come first: never make an image worse, skip when
 unsure, idempotent, minimal diffs, deterministic and offline. The tool uses no

@@ -112,6 +112,7 @@ Markdown:
 | `--write`          | Generate the dark variants and rewrite the Markdown.                                                                                                    |
 | `--check`          | Change nothing; exit 1 if a variant is missing or stale or a reference is not rewritten yet.                                                            |
 | `--no-rewrite`     | Generate the variants (and the record) only; leave the Markdown alone.                                                                                  |
+| `--allow-doxygen`  | Also rewrite Markdown files that a Doxygen configuration reads. Without it they are left alone, because Doxygen prints `<picture>` as text.             |
 | `--refresh`        | Regenerate every recorded variant that is in use, for example after upgrading darkreadme.                                                               |
 | `--include <glob>` | Convert matching images even when the classifier would skip them. Repeatable.                                                                           |
 | `--exclude <glob>` | Never convert matching images. Repeatable.                                                                                                              |
@@ -141,6 +142,11 @@ A comment on its own line applies to the image on the next line that is not
 blank, so it keeps working when a formatter such as Prettier puts a blank
 line after it. A comment at the end of a line with an image applies to that
 line only.
+
+If a Doxygen configuration (`Doxyfile`) reads a Markdown file, darkreadme
+generates the dark variants of its images but leaves the file itself as it
+is, and the report says which configuration reads it. `--allow-doxygen`
+rewrites it anyway; see [Limitations](#limitations).
 
 | Exit code | Meaning                                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------------- |
@@ -336,6 +342,19 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
   hole, where the dark page shows through, unless the shape also carries
   small white details of its own, as the Lumen logo above does; then it stays
   white. The small counters of bold colored letters can stay white as well.
+- **Markdown that Doxygen also reads is not rewritten.** Doxygen prints
+  `<picture>` and `<source>` as text, so a README that is also a Doxygen main
+  page would come out damaged there. darkreadme looks for `Doxyfile`,
+  `Doxyfile.*` and `*.doxyfile` in the repository and leaves alone every
+  Markdown file one of them reads through `INPUT` or `USE_MDFILE_AS_MAINPAGE`.
+  It still generates the dark variants and reports the file. When it cannot
+  tell (a variable, an `@INCLUDE` it cannot find), it assumes Doxygen reads
+  the file. Run with `--allow-doxygen` to rewrite such files anyway. A
+  repository that uses one README for both can let darkreadme rewrite a copy
+  that only GitHub shows, or have its docs build replace each `<picture>`
+  with the `<img>` inside it before Doxygen runs. When a configuration does
+  not name the file (it reads a generated copy, for example), the rewrite
+  goes ahead with a note.
 - **Only where `<picture>` is honored.** Places that ignore `<source>` show the
   original image, which is the safe fallback.
 - **Markdown only.** MDX and documentation-site syntax are not supported.
@@ -362,9 +381,9 @@ to it, the next `--write` drops its entry from `.darkreadme.json`.
 
 **How does the README look on npm?**
 npm has no dark theme. The `<img>` inside each `<picture>` is your original
-image, so a site that drops the `<source>` shows the original. Whether npm
-keeps the `<source>` (in which case a reader whose system is set to dark would
-see the dark variant on npm's light page) has not been verified yet.
+image, so a site that drops the `<source>` shows the original. npm keeps the
+`<picture>` but wraps the `<img>` in a link, so browsers ignore the
+`<source>` there and show the original (checked with darkreadme 0.1.0).
 
 **Will a second run change anything?**
 No. Running `--write` again on an unchanged repository produces no diff. When
@@ -373,6 +392,12 @@ a source image changes, only its variant is regenerated.
 **Can I use other colors?**
 Yes: `--bg` and `--fg`. They are recorded, and variants made with other
 colors count as stale.
+
+## In the wild
+
+The dark versions of the benchmark charts in the
+[simdutf](https://github.com/simdutf/simdutf) README were made with darkreadme
+([simdutf/simdutf#1157](https://github.com/simdutf/simdutf/pull/1157)).
 
 ## Contributing
 
