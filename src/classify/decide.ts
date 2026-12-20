@@ -6,6 +6,7 @@
  * "light-mode graphic", the answer is skip.
  */
 
+import { GUARD } from '../raster/guard.js';
 import type { Classification, ImageMetrics, ReasonCode } from '../types.js';
 
 /**
@@ -72,6 +73,18 @@ export const THRESHOLDS = {
    * from which it is a diagram with text, not a mark or a mascot.
    */
   textPieces: 60,
+  /**
+   * Floating content: share of the image area from which a dark panel (a
+   * window, a card: an opaque dark body that carries readable content) is
+   * more than a detail. A conversion would turn it into a light box.
+   */
+  darkPanel: 0.1,
+  /**
+   * Floating content: share of the readable content (strong edges on the
+   * light page) that the dark page must take away before the image is
+   * converted for its dark content. Below it the image reads as it is.
+   */
+  lostOnDark: 0.1,
 } as const;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -200,6 +213,49 @@ export function decide(m: ImageMetrics): Classification {
 
   // 2. Content floating on a transparent canvas: the page shows around it.
   if (m.borderTransparentShare >= THRESHOLDS.floating) {
+    // Transparency does not by itself mean that the content stands on the
+    // page. The image as it is, on the dark page, says which it is.
+    const page = m.darkPage;
+    const lost = page ? page.lostShare : 0;
+    // A dark panel on the canvas (a terminal window with a shadow margin, a
+    // dark card with padding) brings its own background: what stands on it
+    // reads on any page, and a conversion would turn the panel into a light
+    // box. Judged by its panel, the image is already dark. When dark content
+    // beside the panel does vanish, both readings hold: skip.
+    if (page && page.panelShare >= THRESHOLDS.darkPanel) {
+      if (lost < THRESHOLDS.lostOnDark) {
+        return skip(
+          'already-dark',
+          0.6 +
+            0.4 *
+              Math.min(
+                ramp(page.panelShare, THRESHOLDS.darkPanel, 0.5),
+                1 - ramp(lost, 0, THRESHOLDS.lostOnDark),
+              ),
+          'dark panel on a transparent canvas',
+        );
+      }
+      return skip(
+        'uncertain',
+        0.5,
+        'a dark panel that reads on the dark page, next to dark content that does not',
+      );
+    }
+    // Dark content is a reason to convert only when the dark page takes a
+    // substantial share of the readable content away. With too few edges to
+    // judge by, the colors alone decide, as they always did.
+    const judged = page !== undefined && page.strongEdges >= GUARD.minEdges;
+    const reads = judged && lost < THRESHOLDS.lostOnDark;
+    const need = judged ? ramp(lost, THRESHOLDS.lostOnDark, 4 * THRESHOLDS.lostOnDark) : 1;
+    // Dark content that keeps its contrast on the dark page (black on a
+    // mid-gray plate, for example): nothing is wrong with the image. No later
+    // rule may convert it for its dark pixels either.
+    const readsAsItIs = () =>
+      skip(
+        'theme-neutral',
+        0.6 + 0.4 * (1 - ramp(lost, 0, THRESHOLDS.lostOnDark)),
+        'dark content that keeps its contrast on the dark page',
+      );
     // Light content outside the kept regions would turn dark with the paper:
     // fine for a panel, wrong for the white body of a mascot.
     const restLight = r && r.keptShare < 1 ? r.paperShare / (1 - r.keptShare) : 0;
@@ -208,9 +264,11 @@ export function decide(m: ImageMetrics): Classification {
       // so they may coexist with the dark content. What matters is dark
       // content standing on the canvas itself: text, connectors, a wordmark.
       if (r.inkStandaloneShare >= THRESHOLDS.standaloneInk && restLight <= 0.1) {
+        if (reads) return readsAsItIs();
         const strength = Math.min(
           ramp(r.inkStandaloneShare, THRESHOLDS.standaloneInk, 4 * THRESHOLDS.standaloneInk),
           1 - ramp(restLight, 0, 0.1),
+          need,
         );
         return convert('dark-on-transparent', (0.5 + 0.5 * strength) * clean);
       }
@@ -224,10 +282,12 @@ export function decide(m: ImageMetrics): Classification {
       m.lightShare <= 0.1 &&
       m.dimShare >= (fewColors ? THRESHOLDS.dimConvertLogo : THRESHOLDS.dimConvert)
     ) {
+      if (reads) return readsAsItIs();
       const strength = Math.min(
         ramp(m.dimShare, THRESHOLDS.dimConvertLogo, 0.8),
         1 - ramp(m.lightShare, 0, 0.1),
         ramp(m.standaloneDimShare, THRESHOLDS.standalone, 0.9),
+        need,
       );
       return convert('dark-on-transparent', (0.5 + 0.5 * strength) * clean);
     }

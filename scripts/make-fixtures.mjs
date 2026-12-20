@@ -1084,6 +1084,174 @@ function apng(w, h, frames) {
 
 // --- main ---------------------------------------------------------------------
 
+// --- round 11: panels on a transparent canvas ----------------------------------
+// Transparency does not by itself mean that the content stands on the page: a
+// window capture with a shadow margin or a card with padding is an opaque
+// panel that brings its own background. The dark ones must be left alone.
+
+const WINDOW_SHADOW = `<defs><filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur in="SourceAlpha" stdDeviation="14"/><feOffset dy="10"/><feComponentTransfer><feFuncA type="linear" slope="0.35"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+
+/** Lines of a terminal session in the colors of a dark theme. */
+function terminalLines(x, y, lines) {
+  return lines
+    .map((line, i) =>
+      line.map(([dx, s, fill]) => text(x + dx, y + i * 22, s, { size: 14, fill })).join(''),
+    )
+    .join('');
+}
+
+const SESSION = [
+  [[0, '$ zcat access.log.gz | topk --by status', '#abb2bf']],
+  [[0, '== [ BASIC ] ==============================', '#5c6370']],
+  [
+    [0, 'STATUS:', '#abb2bf'],
+    [80, '200', '#98c379'],
+    [130, 'COUNT:', '#abb2bf'],
+    [200, '48211', '#d19a66'],
+  ],
+  [
+    [0, 'STATUS:', '#abb2bf'],
+    [80, '304', '#61afef'],
+    [130, 'COUNT:', '#abb2bf'],
+    [200, '9034', '#d19a66'],
+  ],
+  [
+    [0, 'STATUS:', '#abb2bf'],
+    [80, '404', '#e06c75'],
+    [130, 'COUNT:', '#abb2bf'],
+    [200, '377', '#d19a66'],
+  ],
+  [[0, '== [ TIMING ] =============================', '#5c6370']],
+  [
+    [0, 'P50:', '#abb2bf'],
+    [80, '12 ms', '#c678dd'],
+    [160, 'P99:', '#abb2bf'],
+    [240, '310 ms', '#c678dd'],
+  ],
+  [[0, 'done in 0.42 s', '#98c379']],
+  [[0, '$ _', '#abb2bf']],
+];
+
+/**
+ * A dark terminal window on a transparent canvas, as window captures look:
+ * a soft shadow margin all around and a light title bar. With `pane`, a
+ * light preview pane takes the right third of the window.
+ */
+function darkWindowWithShadow({ pane = false } = {}) {
+  return (
+    WINDOW_SHADOW +
+    `<g filter="url(#shadow)"><rect x="40" y="30" width="560" height="340" rx="10" fill="#282c34"/>` +
+    `<path d="M40,58 v-18 a10,10 0 0 1 10,-10 h540 a10,10 0 0 1 10,10 v18 z" fill="#e8eaed"/>` +
+    `<circle cx="60" cy="44" r="6" fill="#ff5f57"/><circle cx="80" cy="44" r="6" fill="#febc2e"/><circle cx="100" cy="44" r="6" fill="#28c840"/>` +
+    text(320, 49, 'Terminal', { size: 13, fill: '#3c4043', anchor: 'middle' }) +
+    terminalLines(60, 92, SESSION) +
+    (pane
+      ? `<path d="M410,58 h190 v302 a10,10 0 0 1 -10,10 h-180 z" fill="#f6f8fa"/>` +
+        text(426, 92, 'Preview', { size: 16, weight: 700, fill: '#1f2328' }) +
+        [
+          'Status codes by count',
+          'for the last hour.',
+          '',
+          '200 is the usual answer;',
+          '404 wants a look.',
+        ]
+          .map((s, i) => text(426, 122 + i * 22, s, { size: 13, fill: '#1f2328' }))
+          .join('')
+      : '') +
+    `</g>`
+  );
+}
+
+/** A dark window that fills the image: only its rounded corners are transparent. */
+function darkWindowRounded() {
+  return (
+    `<rect width="560" height="340" rx="14" fill="#1e1e2e"/>` +
+    `<path d="M0,30 v-16 a14,14 0 0 1 14,-14 h532 a14,14 0 0 1 14,14 v16 z" fill="#181825"/>` +
+    `<circle cx="22" cy="15" r="6" fill="#f38ba8"/><circle cx="42" cy="15" r="6" fill="#f9e2af"/><circle cx="62" cy="15" r="6" fill="#a6e3a1"/>` +
+    text(280, 20, 'zsh', { size: 13, fill: '#a6adc8', anchor: 'middle' }) +
+    terminalLines(22, 64, SESSION)
+  );
+}
+
+/** A dark card with a transparent margin on every side. */
+function darkCardWithPadding() {
+  return (
+    `<rect x="70" y="50" width="500" height="240" rx="16" fill="#161b22"/>` +
+    text(100, 100, 'Release 2.4', { size: 26, weight: 700, fill: '#f0f6fc' }) +
+    text(100, 132, 'Faster cold starts, and a quieter log.', { size: 15, fill: '#c9d1d9' }) +
+    [
+      'Startup is 38% faster on large workspaces',
+      'Warnings are grouped by source',
+      'The cache survives a crash',
+    ]
+      .map(
+        (s, i) =>
+          `<circle cx="106" cy="${167 + i * 30}" r="3" fill="#8b949e"/>` +
+          text(120, 172 + i * 30, s, { size: 14, fill: '#c9d1d9' }),
+      )
+      .join('') +
+    text(100, 266, 'Read the notes', { size: 13, fill: '#58a6ff' })
+  );
+}
+
+/**
+ * Content standing on the canvas (a dark wordmark and a tagline) next to a
+ * small dark badge with light text: there is a filled dark face, but it is a
+ * detail. The wordmark vanishes on a dark page, so the image is converted.
+ */
+function wordmarkWithBadge() {
+  return (
+    text(20, 62, 'lanternfish', { size: 46, weight: 800, fill: '#1b1f23' }) +
+    text(22, 92, 'a tiny static site server', { size: 16, fill: '#1b1f23' }) +
+    `<rect x="318" y="26" width="70" height="26" rx="13" fill="#24292f"/>` +
+    text(353, 44, 'v2.0', { size: 14, weight: 700, fill: '#ffffff', anchor: 'middle' })
+  );
+}
+
+/**
+ * The boundary: a dark panel over about half of the image, which reads on a
+ * dark page, next to dark text on the canvas, which does not. A conversion
+ * would fix one half and turn the other into a light box.
+ */
+function halfPanelHalfText() {
+  return (
+    `<rect x="20" y="20" width="300" height="260" rx="10" fill="#1e1e2e"/>` +
+    terminalLines(
+      36,
+      54,
+      // Cut to the width of the panel.
+      SESSION.slice(0, 8).map((line) =>
+        line.filter(([dx]) => dx < 210).map(([dx, s, fill]) => [dx, s.slice(0, 30), fill]),
+      ),
+    ) +
+    text(350, 60, 'What it prints', { size: 24, weight: 700, fill: '#1f2328' }) +
+    [
+      'Every status code of the log,',
+      'with how often it was seen,',
+      'the most common one first.',
+      '',
+      'Timings come last: the median',
+      'and the slowest percentile.',
+    ]
+      .map((s, i) => text(350, 96 + i * 26, s, { size: 16, fill: '#1f2328' }))
+      .join('')
+  );
+}
+
+/**
+ * Black content on a mid-gray plate, on a transparent canvas: the plate keeps
+ * the contrast of everything on it, on any page. Nothing to convert.
+ */
+function markOnGrayPlate() {
+  return (
+    `<rect x="30" y="20" width="240" height="240" rx="28" fill="#b3b3b3"/>` +
+    `<circle cx="150" cy="118" r="62" fill="#000000"/>` +
+    `<path d="M150,78 l34,58 h-68 z" fill="#b3b3b3"/>` +
+    text(150, 222, 'TRIANGLE', { size: 30, weight: 800, fill: '#000000', anchor: 'middle' }) +
+    text(150, 246, 'ENGINE', { size: 16, weight: 700, fill: '#000000', anchor: 'middle' })
+  );
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const flow = svgDoc(640, 400, flowchart());
@@ -1417,6 +1585,24 @@ async function main() {
   await save('diagram-shadow.png', shadows);
   await save('diagram-shadow-noisy.png', await withPaperNoise(shadows, 61));
 
+  // round 11: panels on a transparent canvas
+  for (const [name, w, h, body] of [
+    ['window-dark-shadow.png', 640, 420, darkWindowWithShadow()],
+    ['window-dark-pane.png', 640, 420, darkWindowWithShadow({ pane: true })],
+    ['window-dark-rounded.png', 560, 340, darkWindowRounded()],
+    ['card-dark-padding.png', 640, 340, darkCardWithPadding()],
+    ['logo-dark-badge.png', 420, 108, wordmarkWithBadge()],
+    ['panel-dark-half.png', 640, 300, halfPanelHalfText()],
+    ['logo-gray-plate.png', 300, 280, markOnGrayPlate()],
+  ]) {
+    await save(
+      name,
+      await render(svgDoc(w, h, body))
+        .png()
+        .toBuffer(),
+    );
+  }
+
   // signals disagree
   await save(
     'banner-gradient.png',
@@ -1573,6 +1759,21 @@ async function main() {
     120,
     `<rect width="320" height="120" fill="#ffffff"/><rect x="10" y="10" width="300" height="100" fill="#f6f8fa" stroke="#24292f"/>` +
       `<foreignObject x="20" y="20" width="280" height="80"><div xmlns="http://www.w3.org/1999/xhtml" style="color: #24292f; font: 14px sans-serif">HTML inside SVG</div></foreignObject>`,
+  );
+  // A dark panel with a transparent margin, as terminal recorders export it:
+  // light lines on a dark rounded rectangle. Already dark, whatever surrounds it.
+  await svgFile(
+    'svg-dark-panel.svg',
+    360,
+    200,
+    `<rect x="20" y="20" width="320" height="160" rx="10" fill="#1e1e2e"/>` +
+      `<circle cx="40" cy="38" r="5" fill="#f38ba8"/><circle cx="56" cy="38" r="5" fill="#f9e2af"/><circle cx="72" cy="38" r="5" fill="#a6e3a1"/>` +
+      [220, 150, 260, 90, 190]
+        .map(
+          (w, i) =>
+            `<rect x="40" y="${62 + i * 22}" width="${w}" height="8" fill="${['#cdd6f4', '#89b4fa', '#cdd6f4', '#a6e3a1', '#cdd6f4'][i]}"/>`,
+        )
+        .join(''),
   );
   console.log(`fixtures written to ${OUT}`);
 }

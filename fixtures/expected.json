@@ -61,5 +61,13 @@
   "diagram-pastel.png": { "decision": "convert", "reason": "light-background" },
   "logo-gradient-mark.png": { "decision": "convert", "reason": "dark-on-transparent" },
   "diagram-shadow.png": { "decision": "convert", "reason": "light-background" },
-  "diagram-shadow-noisy.png": { "decision": "convert", "reason": "light-background" }
+  "diagram-shadow-noisy.png": { "decision": "convert", "reason": "light-background" },
+  "window-dark-shadow.png": { "decision": "skip", "reason": "already-dark" },
+  "window-dark-pane.png": { "decision": "skip", "reason": "already-dark" },
+  "window-dark-rounded.png": { "decision": "skip", "reason": "already-dark" },
+  "card-dark-padding.png": { "decision": "skip", "reason": "already-dark" },
+  "svg-dark-panel.svg": { "decision": "skip", "reason": "already-dark" },
+  "logo-dark-badge.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "panel-dark-half.png": { "decision": "skip", "reason": "uncertain" },
+  "logo-gray-plate.png": { "decision": "skip", "reason": "theme-neutral" }
 }

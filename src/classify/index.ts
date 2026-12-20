@@ -6,6 +6,7 @@
 import { createBaseMapping } from '../color/base.js';
 import { createDarkTransform, DEFAULT_BG } from '../color/transform.js';
 import { measureContrastLoss, plannedPixels } from '../raster/guard.js';
+import { readOnDarkPage } from '../raster/page.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { isLossy, probeRaster } from '../raster/probe.js';
 import { distanceTo } from '../raster/morph.js';
@@ -21,7 +22,7 @@ import { convertSvgUnguarded, guardSvgOrder } from '../svg/selective.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg } from '../svg/transform.js';
 import type { Classification, ImageMetrics } from '../types.js';
-import { decide } from './decide.js';
+import { decide, THRESHOLDS } from './decide.js';
 import { measure } from './metrics.js';
 
 export const MIN_SIDE = 16;
@@ -86,6 +87,27 @@ async function decideGuarded(
   return decide(metrics);
 }
 
+/**
+ * Content on a transparent canvas: add how the image reads on the dark page
+ * as it is. What the conversion would keep has no say in that.
+ */
+function readFloating(metrics: ImageMetrics, image: RgbaImage, plan?: RegionPlan): ImageMetrics {
+  if (metrics.borderTransparentShare < THRESHOLDS.floating) return metrics;
+  const reading = readOnDarkPage(
+    image,
+    LIGHT_PAGE,
+    DEFAULT_BG,
+    plan ? plannedPixels(plan) : undefined,
+  );
+  metrics.darkPage = {
+    strongEdges: reading.strongEdges,
+    lostShare: Math.round(reading.lostShare * 10000) / 10000,
+    panels: reading.panels,
+    panelShare: Math.round(reading.panelShare * 10000) / 10000,
+  };
+  return metrics;
+}
+
 const unsupported = (detail: string, extra: Partial<ClassifiedImage> = {}): ClassifiedImage => ({
   decision: 'skip',
   reason: 'unsupported',
@@ -129,7 +151,7 @@ async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<Cla
   // The selective engine keeps regions like the raster engine does, so the
   // raster rules apply. The uniform function changes every color: it is
   // judged by the colors alone, as it always was.
-  const metrics = measure(raster.image, plan);
+  const metrics = readFloating(measure(raster.image, plan), raster.image, plan);
   metrics.svg = conversion.engine;
   // The variant, as the guards leave it: the order guard may hand the image
   // to the uniform function.
@@ -196,7 +218,8 @@ export async function classifyImage(
   const mapping = createBaseMapping();
   const plan = analyzeRegions(image, mapping, { lossy: isLossy(info) });
   let after: RgbaImage | null = null;
-  const result = await decideGuarded(measure(image, plan), image, async () => {
+  const metrics = readFloating(measure(image, plan), image, plan);
+  const result = await decideGuarded(metrics, image, async () => {
     const converted = convertPixels(image, createDarkTransform(), mapping, plan);
     after = converted.image;
     const uniform = converted.engine === 'uniform';

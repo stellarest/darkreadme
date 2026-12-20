@@ -51,7 +51,7 @@ const luminanceOf = (r: number, g: number, b: number) =>
  * Relative luminance of every pixel plus 0.05, the image composited over
  * `page` in encoded sRGB, the way browsers do.
  */
-function luminance(image: RgbaImage, page: Rgb8): Float32Array {
+export function luminance(image: RgbaImage, page: Rgb8): Float32Array {
   const { data } = image;
   const n = image.width * image.height;
   const out = new Float32Array(n);
@@ -130,7 +130,7 @@ export function measureContrastLoss(
 }
 
 /** Dilate a mask by a (2r+1)-square. */
-function spread(mask: Uint8Array, width: number, height: number, r: number): Uint8Array {
+export function spread(mask: Uint8Array, width: number, height: number, r: number): Uint8Array {
   const rows = new Uint8Array(mask.length);
   for (let y = 0; y < height; y++) {
     const row = y * width;

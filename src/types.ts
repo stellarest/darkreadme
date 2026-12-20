@@ -94,6 +94,23 @@ export interface ImageMetrics {
    * otherwise be converted.
    */
   order?: OrderMetrics;
+  /**
+   * How the image reads on the dark page as it is. Measured only for images
+   * with a transparent canvas around their content.
+   */
+  darkPage?: DarkPageMetrics;
+}
+
+/** The image as it is, on the dark page (SPEC 4.2, "A panel on a transparent canvas"). */
+export interface DarkPageMetrics {
+  /** Strong edges on the light page (text, lines, marks), panel outlines aside. */
+  strongEdges: number;
+  /** Share of them that the dark page no longer shows. */
+  lostShare: number;
+  /** Dark panels: solid dark bodies that carry content readable on the dark page. */
+  panels: number;
+  /** Their pixels, as a share of all pixels of the image. */
+  panelShare: number;
 }
 
 /** Results of the order guard (SPEC 4.3). */
