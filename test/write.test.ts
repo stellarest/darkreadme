@@ -495,7 +495,7 @@ describe('--write', () => {
     const manifestPath = join(repo, MANIFEST_FILE);
     writeFileSync(
       manifestPath,
-      readFileSync(manifestPath, 'utf8').replace('raster-selective-5', 'raster-selective-4'),
+      readFileSync(manifestPath, 'utf8').replace('raster-selective-6', 'raster-selective-5'),
     );
     const before = snapshot(repo);
     expect((await cli(repo, '--check')).code).toBe(0);
@@ -504,7 +504,7 @@ describe('--write', () => {
 
     const refreshed = await cli(repo, '--write', '--refresh');
     expect(refreshed.out).toMatch(/generate\s+docs\/flow\.dark\.png\s+\(--refresh\)/);
-    expect(manifestOf(repo).get('docs/flow.dark.png')?.engine).toBe('raster-selective-5');
+    expect(manifestOf(repo).get('docs/flow.dark.png')?.engine).toBe('raster-selective-6');
 
     const black = await cli(repo, '--write', '--bg', '#000000');
     expect(black.out).toMatch(/generate\s+docs\/flow\.dark\.png\s+\(stale: other --bg\/--fg\)/);
@@ -520,7 +520,7 @@ describe('--write', () => {
     const repo = makeRepo({ 'README.md': '![d](d.svg)\n', 'd.svg': '@svg-attributes.svg' });
     await cli(repo, '--write');
     expect(read(repo, 'd.dark.svg')).toContain('<svg');
-    expect(manifestOf(repo).get('d.dark.svg')?.engine).toBe('svg-selective-3');
+    expect(manifestOf(repo).get('d.dark.svg')?.engine).toBe('svg-selective-4');
   });
 
   it('refuses to work with a generation record it cannot read', async () => {
@@ -681,6 +681,109 @@ describe('no image is converted twice', () => {
     expect(changed.pending).toEqual([
       'docs/flow.dark.png: dark variant is stale: the source image changed',
     ]);
+  });
+
+  describe('an image that an earlier version converted and this version skips', () => {
+    const KEPT =
+      'No longer converted; <picture> and dark variant are left as they are (to show the original image again, remove them by hand):';
+    /**
+     * A repository as darkreadme 0.1.0 left it: a dark terminal window with a
+     * shadow margin, converted as `dark-on-transparent` by the engine of that
+     * version.
+     */
+    async function upgraded(rewrite: boolean): Promise<string> {
+      const repo = makeRepo({
+        'README.md': '# Tool\n\n![Terminal](docs/term.png)\n',
+        'docs/term.png': '@window-dark-shadow.png',
+      });
+      // This version would not convert the image: force it, then make the
+      // record say what the old version recorded.
+      const args = ['--write', '--include', 'docs/term.png'];
+      expect((await cli(repo, ...args, ...(rewrite ? [] : ['--no-rewrite']))).code).toBe(0);
+      const manifestPath = join(repo, MANIFEST_FILE);
+      const record = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      const entry = record.variants['docs/term.dark.png'];
+      expect(entry.classified.reason).toBe('forced');
+      entry.tool = '0.1.0';
+      entry.engine = 'raster-selective-5';
+      entry.classified = { reason: 'dark-on-transparent', confidence: 0.76 };
+      writeFileSync(manifestPath, JSON.stringify(record, null, 2) + '\n');
+      return repo;
+    }
+
+    it('keeps the <picture>, the variant and the record, passes --check, and says so', async () => {
+      const repo = await upgraded(true);
+      expect(read(repo, 'README.md')).toContain(
+        '<source media="(prefers-color-scheme: dark)" srcset="docs/term.dark.png">',
+      );
+      const before = snapshot(repo);
+      expect([...before.keys()].sort()).toEqual([
+        MANIFEST_FILE,
+        'README.md',
+        'docs/term.dark.png',
+        'docs/term.png',
+      ]);
+
+      // The record is of another engine version: the image is classified again.
+      const dry = await cli(repo);
+      expect(dry.code).toBe(0);
+      expect(dry.out).toMatch(/skip\s+already-dark\s+1\.00\s+docs\/term\.png/);
+      expect(dry.out).toContain(`${KEPT}\n  README.md:3: docs/term.png (already-dark)`);
+      expect(dry.out).not.toContain('generate');
+      expect(dry.out).not.toContain('Recorded variants no Markdown file refers to');
+
+      // Not a pending change: --check does not fail for it, now or later.
+      const check = await cli(repo, '--check');
+      expect(check.code).toBe(0);
+      expect(check.out).toContain(`${KEPT}\n  README.md:3: docs/term.png (already-dark)`);
+      expect((await run(repo, 'check')).pending).toEqual([]);
+
+      // --write deletes nothing and puts no reference back.
+      for (const extra of [[], ['--refresh']]) {
+        const write = await cli(repo, '--write', ...extra);
+        expect(write.code).toBe(0);
+        expect(write.out).toContain(`${KEPT}\n  README.md:3: docs/term.png (already-dark)`);
+        expect(snapshot(repo)).toEqual(before);
+      }
+      expect((await cli(repo, '--check')).code).toBe(0);
+      expect(manifestOf(repo).get('docs/term.dark.png')?.engine).toBe('raster-selective-5');
+
+      // The JSON report lists it as kept.
+      const json = JSON.parse((await cli(repo, '--json')).out);
+      expect(json.changes.kept).toEqual([
+        { file: 'README.md', line: 3, image: 'docs/term.png', reason: 'already-dark' },
+      ]);
+      expect(json.changes.pending).toEqual([]);
+    });
+
+    it('lets the user undo it by hand: after that nothing is reported or written', async () => {
+      const repo = await upgraded(true);
+      writeFileSync(join(repo, 'README.md'), '# Tool\n\n![Terminal](docs/term.png)\n');
+      unlinkSync(join(repo, 'docs/term.dark.png'));
+      const check = await cli(repo, '--check');
+      expect(check.code).toBe(0);
+      expect(check.out).not.toContain('No longer converted');
+      // --write drops the entry of the variant that is gone, and nothing else.
+      const write = await cli(repo, '--write');
+      expect(write.code).toBe(0);
+      expect(write.out).toContain('Dropped from the record');
+      expect(read(repo, 'README.md')).toBe('# Tool\n\n![Terminal](docs/term.png)\n');
+      expect(existsSync(join(repo, 'docs/term.dark.png'))).toBe(false);
+      expect(manifestOf(repo).size).toBe(0);
+    });
+
+    it('keeps a variant that was generated without rewriting the Markdown', async () => {
+      const repo = await upgraded(false);
+      expect(read(repo, 'README.md')).toBe('# Tool\n\n![Terminal](docs/term.png)\n');
+      const before = snapshot(repo);
+      const check = await cli(repo, '--check');
+      expect(check.code).toBe(0);
+      expect(check.out).toContain(
+        'Recorded variants no Markdown file refers to (kept, not deleted):\n  docs/term.dark.png',
+      );
+      expect((await cli(repo, '--write')).code).toBe(0);
+      expect(snapshot(repo)).toEqual(before);
+    });
   });
 
   it("does not take a forced conversion for the classifier's own answer", async () => {

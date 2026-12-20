@@ -159,7 +159,13 @@ export function formatChanges(execution: Execution, mode: Mode): string {
     for (const entry of plan.pruned) lines.push(`  ${entry.path}`);
   }
   if (plan.kept.length > 0) {
-    lines.push('', 'darkreadme <picture> left as it is, the image is now skipped:');
+    // An image that was converted once and is skipped now: by another
+    // version of the classifier, after its source changed, or by an option.
+    // Nothing is undone on its own: the files are the user's.
+    lines.push(
+      '',
+      'No longer converted; <picture> and dark variant are left as they are (to show the original image again, remove them by hand):',
+    );
     for (const k of plan.kept) lines.push(`  ${k.file}:${k.line}: ${k.image} (${k.reason})`);
   }
   if (plan.problems.length > 0) {
