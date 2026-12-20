@@ -80,7 +80,7 @@ the metrics that led to it.
 | Decision | Reason code | Meaning |
 |---|---|---|
 | convert | `light-background` | Opaque graphic on a light background (diagram, chart, flat UI screenshot) |
-| convert | `dark-on-transparent` | Transparent background with substantial dark content standing directly on the canvas |
+| convert | `dark-on-transparent` | Transparent background with substantial dark content standing directly on the canvas, which loses its contrast on a dark page |
 | convert | `forced` | Matched `--include`; converted regardless of the classifier |
 | skip | `photo` | Photographic or natural content |
 | skip | `already-dark` | Background is already dark |
@@ -105,6 +105,24 @@ signals, to be validated against the evaluation set rather than taken on faith:
   gradients and noise (photo).
 - Tile-based analysis so that a photo embedded in an otherwise flat screenshot
   is detected (`mixed-content`).
+
+**A panel on a transparent canvas.** Transparency does not by itself mean that
+the content stands on the page. A window screenshot with a transparent shadow
+margin or rounded corners, or a card exported with padding, is an opaque panel
+that brings its own background; only the margin shows the page. Such an image
+is judged by its panel: a dark panel is `already-dark`, a light panel is
+converted like an opaque light image.
+
+`dark-on-transparent` is for content whose own shapes are what is dark: text,
+lines and marks that stand on transparent pixels. The test is what a reader
+sees on the dark page. Composite the original on the dark background: if what
+was readable on white is still readable there (light text inside a dark
+terminal window, for example), nothing is wrong with the image and it is
+skipped as `already-dark` or `theme-neutral`. It is converted only when a
+substantial share of its readable content loses its contrast against the dark
+page. A conversion must never turn an image that already read well on the
+dark page into a light one. When the two readings are close, skip
+(`uncertain`).
 
 SVGs are classified from their rasterization with the same signals, plus what
 can be read from the markup.
