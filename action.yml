@@ -21,7 +21,7 @@ inputs:
   version:
     description: The darkreadme version from npm to run.
     required: false
-    default: 0.1.0
+    default: 0.1.1
   node-version:
     description: The Node.js version to set up (20 or newer).
     required: false
