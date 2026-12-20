@@ -15,8 +15,25 @@ All notable changes to this project are documented here. The format follows
 - `--allow-doxygen` rewrites those files anyway.
 - `--json` adds `changes.held`, `changes.doxygen` and a `held` field on the
   references that were left alone. Existing fields are unchanged.
-- The image engines are unchanged: every decision and every variant is the
-  same as in 0.1.0.
+- Fixed: a dark window or card with a transparent margin around it (a
+  terminal screenshot with a window shadow, a dark card with padding) was
+  converted as `dark-on-transparent` and came out as a light box on the dark
+  page. Such an image is now judged by its panel and skipped as
+  `already-dark`.
+- Images with a transparent canvas are now read as they would appear on the
+  dark page. `dark-on-transparent` requires that a real share of the readable
+  content (text, lines, marks) loses its contrast there. Dark content that
+  keeps its contrast, such as black on a mid-gray plate, is `theme-neutral`.
+  A dark panel next to dark content that does vanish is `uncertain`. The
+  measurements are in `--json` as `metrics.darkPage`.
+- Every image that is still converted gets the same variant as in 0.1.0, byte
+  for byte. The engine versions in `.darkreadme.json` are now
+  `raster-selective-6` and `svg-selective-4`, so images recorded by 0.1.0 are
+  classified again; their variants are not regenerated without `--refresh`.
+- An image that 0.1.0 converted and this version skips keeps its `<picture>`,
+  its dark variant and its record, and `--check` passes. The report lists it
+  under "No longer converted". To show the original image again, remove the
+  `<picture>` and the `.dark` file by hand.
 
 ## 0.1.0 — 2026-12-15
 

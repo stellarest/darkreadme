@@ -56,6 +56,13 @@ Node.js 20 or newer. Everything runs from the repository root.
   with the previous round's engine, loaded from `.tmp/engine-2a/dist` for
   `round-2a` (a build of that round's last commit; the script's header shows
   how to make it) or from the folder named by `DARKREADME_PREVIOUS_ENGINE`.
+- `node scripts/snapshot-verdicts.mjs <dist> <out.json> [<folder>...]` — record
+  what a build decides for every image of `fixtures/`, `corpus/` and the
+  given folders, with the hash of each variant (its header shows how to build
+  an earlier commit).
+- `node scripts/compare-verdicts.mjs <before.json> <after.json> <earlier dist> <this dist> <out folder>` —
+  compare two such snapshots: every changed verdict with a sheet, and whether
+  the variants of unchanged verdicts are byte-identical.
 - `npm run write-corpus -- [<round>]` — copy every corpus repository to
   `.tmp/<round>/`, run `--write` twice and `--check`, and write README diffs,
   `results.json` and `summary.md` under `notes/review/<round>/` (default
@@ -75,7 +82,10 @@ Node.js 20 or newer. Everything runs from the repository root.
   contrast guard: the share of strong text and line edges a variant loses),
   `order.ts` (the order guard: the color scales of an image and whether a
   variant shows their tones in order; `convertPixels` in `transform.ts` falls
-  back to the uniform function when the selective transform would fold one).
+  back to the uniform function when the selective transform would fold one),
+  `page.ts` (how an image with a transparent canvas reads on the dark page as
+  it is: the share of its readable edges that the dark page takes away, and
+  its dark panels, the opaque dark bodies that carry readable content).
 - `src/svg/` — `tokenize.ts` (offset-preserving XML tokenizer), `css.ts`
   (declaration scanner), `transform.ts` (color rewriting by color slot,
   unsafe-construct detection, the v1 `transformSvg`), `render.ts`
@@ -107,12 +117,14 @@ Node.js 20 or newer. Everything runs from the repository root.
   in `scripts/make-fixtures.mjs`; `write.test.ts` runs `--write`/`--check` on
   throwaway repositories; `guard.test.ts` and `svg-selective.test.ts` cover
   the contrast guard and the selective SVG transform; `order.test.ts` covers
-  the order guard and measures the lightness of every heatmap cell). `fixtures/` — synthetic evaluation images,
+  the order guard and measures the lightness of every heatmap cell;
+  `page.test.ts` covers the reading on the dark page and the panels on a
+  transparent canvas). `fixtures/` — synthetic evaluation images,
   `expected.json`, the verdict every fixture must get, and `scales.json`, the
   sample points of the cells of the heatmap fixtures (written by the generator).
 - `scripts/` — `make-fixtures.mjs`, `make-demo.mjs`, `fetch-corpus.mjs`,
-  `review-sheets.mjs`, `write-corpus.mjs` (development tools; they import
-  from `dist/`).
+  `review-sheets.mjs`, `write-corpus.mjs`, `snapshot-verdicts.mjs` and
+  `compare-verdicts.mjs` (development tools; they import from `dist/`).
 - `README.md` (public README; `docs/images/` holds its images and their dark
   variants, `.darkreadme.json` their generation record), `action.yml` (the
   composite GitHub Action), `.github/` (CI matrix, issue forms),

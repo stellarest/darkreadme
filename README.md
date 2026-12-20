@@ -188,22 +188,29 @@ so that the block still renders the same. darkreadme recognizes its own
 `<picture>` on later runs and updates it in place; a `<picture>` you wrote
 yourself is never touched.
 
+darkreadme never deletes a file and never turns a `<picture>` back into a
+plain reference. If an image that was converted is skipped later (a newer
+version judges it differently, or the image itself changed), its `<picture>`
+and its dark variant stay as they are, `--check` still passes, and the report
+lists the image under "No longer converted". To show the original image
+again, remove the `<picture>` and the `.dark` file by hand.
+
 ## Reason codes
 
-| Decision | Reason                | Meaning                                                                                                                                                                            |
-| -------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                                          |
-| convert  | `dark-on-transparent` | Transparent background with dark content that would vanish on a dark page.                                                                                                         |
-| convert  | `forced`              | Matched `--include`.                                                                                                                                                               |
-| skip     | `photo`               | Photographic or natural content.                                                                                                                                                   |
-| skip     | `already-dark`        | The background is already dark.                                                                                                                                                    |
-| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                                                    |
-| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                                                      |
-| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast or scramble a color scale, or an SVG paints a kept mark and other content with one color. |
-| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                                             |
-| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                                                 |
-| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                                            |
-| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                                              |
+| Decision | Reason                | Meaning                                                                                                                                                                                                                                            |
+| -------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                                                                                                          |
+| convert  | `dark-on-transparent` | Transparent background with dark content standing on the canvas itself (text, lines, a mark), which would lose its contrast on a dark page.                                                                                                        |
+| convert  | `forced`              | Matched `--include`.                                                                                                                                                                                                                               |
+| skip     | `photo`               | Photographic or natural content.                                                                                                                                                                                                                   |
+| skip     | `already-dark`        | The background is already dark. That includes a dark window or card with a transparent margin around it.                                                                                                                                           |
+| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                                                                                                                    |
+| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                                                                                                                      |
+| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast or scramble a color scale, an SVG paints a kept mark and other content with one color, or a dark panel sits next to dark content on a transparent canvas. |
+| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                                                                                                             |
+| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                                                                                                                 |
+| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                                                                                                            |
+| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                                                                                                              |
 
 ## GitHub Action
 
@@ -279,8 +286,12 @@ jobs:
    pixels, transparency, lightness, how concentrated its palette is, and where
    it has texture (photos) versus flat fills with sharp edges (drawings). A
    region analysis finds what must not change: vivid fills with what they
-   enclose, photos and other picture-like regions. Each rule errs toward
-   skipping.
+   enclose, photos and other picture-like regions. Transparency alone does
+   not mean that the content stands on the page: an image with a transparent
+   canvas is also read as it would appear on the dark page. A black wordmark
+   loses its contrast there and is converted. A dark terminal window with a
+   shadow margin loses nothing, because its light text stands on its own dark
+   background, and is left alone. Each rule errs toward skipping.
 3. **Transform.** Every pixel outside the kept regions is split into a white,
    a black and a pure-hue part. White becomes the dark background. Ink
    (black, grays, dark colors with little hue) becomes the light foreground.
@@ -329,6 +340,11 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
   steps is not recognized as one. The dark steps of a scale can also end up
   closer together than they were, because each one is lightened only until it
   reads.
+- **A dark panel next to dark text on a transparent canvas** is skipped
+  (`uncertain`). Converting it would make the text readable and turn the
+  panel, which already reads on a dark page, into a light box. A small dark
+  badge next to a dark wordmark does not count: the image is converted and
+  the badge becomes light with dark text.
 - **Drop shadows** that fade softly into the paper are removed. The darkest
   line of a shadow right under an outline can remain as a slightly thicker
   outline, and a shadow drawn with hard steps is treated like any other gray.
