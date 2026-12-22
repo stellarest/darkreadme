@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.2 — Unreleased
+
+- Fixed: the dark variant of an image with a transparent canvas could not be
+  read on a light page. Browsers pick the variant by the theme of the
+  operating system, so a reader with a dark system and a light GitHub theme
+  sees it on white, where text turned nearly white was gone. Ink that stands
+  directly on a transparent canvas now takes a middle tone that reads on both
+  pages: black becomes a gray with about 3:1 on white and 6:1 on the dark
+  page, and dark colors keep their hue. Text on a panel that is part of the
+  image keeps the bright tone.
+- A variant with transparent parts is also compared with the original on a
+  white page. If text or lines would not be visible there, the image is
+  skipped as `uncertain` ("would not read on a light page"). The measurement
+  is in `--json` as `metrics.lightPage`.
+- The contrast check no longer counts an outline that took on the tone of the
+  box it surrounds, as long as it shows against the page, and now counts a
+  line that vanishes where it crosses a vivid box.
+- `--bright-ink` turns the new tone and the check on a white page off: the
+  variants are those of 0.1.1, byte for byte. `.darkreadme.json` records the
+  option only for variants made with it.
+- Variants of images without transparent parts are the same as in 0.1.1, byte
+  for byte. The engine versions in `.darkreadme.json` are now
+  `raster-selective-7` and `svg-selective-5`. Variants made by earlier
+  versions are not stale and are not regenerated: run `--write --refresh` to
+  give them the new tone.
+
 ## 0.1.1 — 2026-12-20
 
 - Markdown files that a Doxygen configuration reads (through `INPUT` or

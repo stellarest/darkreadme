@@ -21,9 +21,9 @@ and write the HTML.
 
 darkreadme does both. It finds the images your Markdown references, makes a
 dark variant next to each one that needs it (`arch.png` → `arch.dark.png`),
-and wraps the reference in a `<picture>` so that GitHub shows the dark variant
-to readers who use the dark theme. Everything else in your files stays as it
-was.
+and wraps the reference in a `<picture>` so that browsers show the dark
+variant to readers whose system is in dark mode. Everything else in your files
+stays as it was.
 
 ## What it does differently
 
@@ -62,9 +62,9 @@ again changes nothing, and a variant is regenerated only when its source image
 changes. It works offline and gives the same output for the same input; it
 uses no network, telemetry, machine-learning model or API key.
 
-This README uses darkreadme for its own images. Switch your GitHub theme
-(Settings → Appearance) and the logo at the top and the two pictures below
-change with it:
+This README uses darkreadme for its own images. Switch your system between
+light and dark mode and the logo at the top and the two pictures below change
+with it:
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture.dark.png"><img src="docs/images/architecture.png" alt="Architecture of a made-up photo service: a logo, boxes with pastel fills, color chips and a photo thumbnail"></picture>
 
@@ -118,6 +118,7 @@ Markdown:
 | `--exclude <glob>` | Never convert matching images. Repeatable.                                                                                                              |
 | `--bg <color>`     | Dark background color. Default `#0d1117`, GitHub's dark page.                                                                                           |
 | `--fg <color>`     | Dark foreground (text) color. Default `#f0f6fc`.                                                                                                        |
+| `--bright-ink`     | On a transparent canvas, use the full foreground color even though it does not read on a light page. See [How it works](#how-it-works).                 |
 | `--preview [file]` | Write an HTML page showing every image on a light and a dark page, original next to variant, with the reasons. Default file: `darkreadme-preview.html`. |
 | `--json`           | Print a machine-readable report.                                                                                                                        |
 | `-h`, `--help`     | Show the help.                                                                                                                                          |
@@ -197,20 +198,20 @@ again, remove the `<picture>` and the `.dark` file by hand.
 
 ## Reason codes
 
-| Decision | Reason                | Meaning                                                                                                                                                                                                                                            |
-| -------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                                                                                                          |
-| convert  | `dark-on-transparent` | Transparent background with dark content standing on the canvas itself (text, lines, a mark), which would lose its contrast on a dark page.                                                                                                        |
-| convert  | `forced`              | Matched `--include`.                                                                                                                                                                                                                               |
-| skip     | `photo`               | Photographic or natural content.                                                                                                                                                                                                                   |
-| skip     | `already-dark`        | The background is already dark. That includes a dark window or card with a transparent margin around it.                                                                                                                                           |
-| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                                                                                                                    |
-| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                                                                                                                      |
-| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast or scramble a color scale, an SVG paints a kept mark and other content with one color, or a dark panel sits next to dark content on a transparent canvas. |
-| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                                                                                                             |
-| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                                                                                                                 |
-| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                                                                                                            |
-| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                                                                                                              |
+| Decision | Reason                | Meaning                                                                                                                                                                                                                                                                                  |
+| -------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| convert  | `light-background`    | Opaque graphic on a light background: diagram, chart, flat UI screenshot.                                                                                                                                                                                                                |
+| convert  | `dark-on-transparent` | Transparent background with dark content standing on the canvas itself (text, lines, a mark), which would lose its contrast on a dark page.                                                                                                                                              |
+| convert  | `forced`              | Matched `--include`.                                                                                                                                                                                                                                                                     |
+| skip     | `photo`               | Photographic or natural content.                                                                                                                                                                                                                                                         |
+| skip     | `already-dark`        | The background is already dark. That includes a dark window or card with a transparent margin around it.                                                                                                                                                                                 |
+| skip     | `theme-neutral`       | Transparent image that reads fine on both light and dark pages.                                                                                                                                                                                                                          |
+| skip     | `mixed-content`       | Picture-like parts that do not separate cleanly from the drawing around them.                                                                                                                                                                                                            |
+| skip     | `uncertain`           | The signals disagree, the confidence is too low, the converted image would lose contrast, would not read on a light page or would scramble a color scale, an SVG paints a kept mark and other content with one color, or a dark panel sits next to dark content on a transparent canvas. |
+| skip     | `unsupported`         | Remote, animated, missing, unreadable, tiny (under 16 px) or huge, or an SVG it cannot safely rewrite.                                                                                                                                                                                   |
+| skip     | `already-themed`      | Already inside a themed `<picture>`, marked `#gh-dark-mode-only`/`#gh-light-mode-only`, or an SVG that adapts to the theme itself.                                                                                                                                                       |
+| skip     | `adopted`             | An author-made dark variant exists and is used instead.                                                                                                                                                                                                                                  |
+| skip     | `excluded`            | Matched `--exclude` or a `darkreadme-ignore` comment.                                                                                                                                                                                                                                    |
 
 ## GitHub Action
 
@@ -300,9 +301,20 @@ jobs:
    4.5:1). Kept regions are copied unchanged. Alpha is never touched. SVGs
    are rewritten in the markup, color by color; darkreadme renders the SVG to
    find out which colors paint kept regions and leaves those as they are.
+
+   On a transparent canvas the page itself is the background, and the dark
+   variant can end up on a light page (see [Limitations](#limitations)). Ink
+   that stands directly on such a canvas therefore becomes a middle tone
+   instead of nearly white: black turns into a gray with a contrast of about
+   3:1 on white and 6:1 on the dark page, and a dark blue stays blue. Text on
+   a panel that is part of the image keeps the bright tone. If your readers
+   only ever see the variant on a dark page, `--bright-ink` gives this ink the
+   full foreground color.
+
 4. **Guard.** The variant is compared with the original: if edges that were
    strong in the original have collapsed, or the steps of a color scale are
-   no longer in order, the image is skipped.
+   no longer in order, the image is skipped. A variant with transparent parts
+   has to pass the same comparison on a white page.
 5. **Rewrite.** Only the bytes of each image reference are replaced. Before a
    file is written, the result is parsed again: if any image reference got
    lost or a new `<picture>` does not read back as intended, the file is left
@@ -312,6 +324,14 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
 
 ## Limitations
 
+- **The dark variant can show up on a light page.** `<picture>` follows the
+  theme of the operating system, not the theme chosen on GitHub. With a dark
+  system and a light GitHub theme, Safari and Chrome show the dark variant on
+  the light page (checked in December 2026). An opaque variant brings its own
+  dark background and reads there. On a transparent canvas the ink takes a
+  middle tone that reads on both, which is less contrast on a dark page than
+  the full foreground color would have. Vivid colors that are kept as they
+  are can be as weak on white as they were in the original.
 - **Remote images** (`https://…`, including badges) are skipped. Only files in
   the repository are converted.
 - **Animated** GIF, APNG and WebP are skipped.
@@ -339,7 +359,7 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
   the order, the image is skipped (`uncertain`). A scale of fewer than four
   steps is not recognized as one. The dark steps of a scale can also end up
   closer together than they were, because each one is lightened only until it
-  reads.
+  reads. On a transparent canvas they come closer still.
 - **A dark panel next to dark text on a transparent canvas** is skipped
   (`uncertain`). Converting it would make the text readable and turn the
   panel, which already reads on a dark page, into a light box. A small dark
@@ -405,9 +425,18 @@ image, so a site that drops the `<source>` shows the original. npm keeps the
 No. Running `--write` again on an unchanged repository produces no diff. When
 a source image changes, only its variant is regenerated.
 
+**I upgraded. Why do the variants still look the same?**
+A new version does not regenerate variants by itself, so an upgrade causes no
+diff. Up to version 0.1.1, dark ink on a transparent background became nearly
+white. Run `npx darkreadme --write --refresh` once to give those variants the
+tone that also reads on a light page.
+
 **Can I use other colors?**
 Yes: `--bg` and `--fg`. They are recorded, and variants made with other
-colors count as stale.
+colors count as stale; so does a variant made with or without `--bright-ink`
+when you run the other way. On a transparent canvas, readability on white
+comes first: with a `--bg` lighter than the default, ink there can end up
+below 4.5:1 on the dark page.
 
 ## In the wild
 

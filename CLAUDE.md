@@ -73,13 +73,18 @@ Node.js 20 or newer. Everything runs from the repository root.
 - `src/color/` — the color engine. `oklab.ts` (sRGB/linear/OKLab math),
   `transform.ts` (the v1 dark-mode color function: SVG, and the raster
   `uniform` engine), `base.ts` (the v2 base color mapping of the selective
-  raster engine), `css.ts` (CSS color parsing and formatting).
+  raster engine), `canvas.ts` (the tone of ink on a transparent canvas, which
+  reads on the dark page and on a white one), `css.ts` (CSS color parsing and
+  formatting).
 - `src/raster/` — `probe.ts` (format, size, animation), `pixels.ts` (decode to
   8-bit sRGB RGBA), `regions.ts` (region analysis: kept vivid fills and
   pictures, shadows, the plan of what to keep and override), `morph.ts`
   (distance transforms and component labeling), `transform.ts` (the selective
   and the uniform per-pixel transform, and re-encoding), `guard.ts` (the
-  contrast guard: the share of strong text and line edges a variant loses),
+  contrast guard: the share of strong text and line edges a variant loses, on
+  the dark page and on a white one), `canvas.ts` (which ink stands on the
+  transparent canvas, per connected piece; `convertPixels` applies it before
+  the order guard),
   `order.ts` (the order guard: the color scales of an image and whether a
   variant shows their tones in order; `convertPixels` in `transform.ts` falls
   back to the uniform function when the selective transform would fold one),
@@ -92,7 +97,11 @@ Node.js 20 or newer. Everything runs from the repository root.
   (rasterizing an SVG for measurement), `selective.ts` (`convertSvg`: the
   selective transform, which renders the image, runs the raster region
   analysis, finds each color slot with a marker rendering and keeps or maps
-  it; falls back to the v1 function when the mapping is unreliable).
+  it; falls back to the v1 function when the mapping is unreliable; its
+  second half `finishSvg` evens the ink on the canvas and runs the order
+  guard), `canvas.ts` (ink on a transparent canvas per color slot; a slot that
+  also paints on a panel is split by pinning elements), `markers.ts` (marker
+  colors and renderings that locate the slots).
 - `src/classify/` — `metrics.ts` (pixel measurements, with the region
   analysis for rasters and selectively converted SVGs), `decide.ts` (decision
   rules and thresholds), `index.ts` (file-level entry point; builds the
@@ -119,7 +128,10 @@ Node.js 20 or newer. Everything runs from the repository root.
   the contrast guard and the selective SVG transform; `order.test.ts` covers
   the order guard and measures the lightness of every heatmap cell;
   `page.test.ts` covers the reading on the dark page and the panels on a
-  transparent canvas). `fixtures/` — synthetic evaluation images,
+  transparent canvas; `canvas-tone.test.ts`, `canvas.test.ts` and
+  `svg-canvas.test.ts` cover the tone of ink on a transparent canvas as a
+  color function, in rasters and in SVGs, `bright-ink.test.ts` the option and
+  its record; `repo.ts` makes the throwaway repositories). `fixtures/` — synthetic evaluation images,
   `expected.json`, the verdict every fixture must get, and `scales.json`, the
   sample points of the cells of the heatmap fixtures (written by the generator).
 - `scripts/` — `make-fixtures.mjs`, `make-demo.mjs`, `fetch-corpus.mjs`,
