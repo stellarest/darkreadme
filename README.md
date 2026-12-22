@@ -86,7 +86,7 @@ The dry run lists every image with a decision, a [reason](#reason-codes) and
 a confidence, and then exactly what `--write` would do:
 
 ```text
-darkreadme 0.1.1 (dry run: nothing is written)
+darkreadme 0.1.2 (dry run: nothing is written)
 Markdown: README.md
 
 convert dark-on-transparent  1.00  docs/logo.png
@@ -223,7 +223,7 @@ from npm, outside your checkout, and runs it.
 | `mode`         | `check`     | `check` (fail when something is out of date) or `write`.    |
 | `paths`        | `README.md` | Markdown files, directories or globs, separated by spaces.  |
 | `args`         |             | More command-line options, e.g. `--exclude docs/photos/**`. |
-| `version`      | `0.1.1`     | The darkreadme version from npm to run.                     |
+| `version`      | `0.1.2`     | The darkreadme version from npm to run.                     |
 | `node-version` | `22`        | The Node.js version to set up (20 or newer).                |
 
 `paths` and `args` are split on spaces, so a value cannot contain a space.
@@ -241,7 +241,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: stellarest/darkreadme@v0.1.1
+      - uses: stellarest/darkreadme@v0.1.2
         with:
           mode: check
 ```
@@ -266,7 +266,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: stellarest/darkreadme@v0.1.1
+      - uses: stellarest/darkreadme@v0.1.2
         with:
           mode: write
       - uses: peter-evans/create-pull-request@v8
