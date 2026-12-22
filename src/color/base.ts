@@ -53,7 +53,7 @@ export const LIFT_CONTRAST = 4.5;
  * The lift aims this much higher, so that the color still reaches
  * LIFT_CONTRAST after rounding to 8 bits.
  */
-const LIFT_MARGIN = 0.03;
+export const LIFT_MARGIN = 0.03;
 /**
  * A vivid color that is too dark is lifted a little past LIFT_CONTRAST, in
  * proportion to its black part and to how far its hue part falls short:
@@ -96,6 +96,7 @@ function linear(v: number): number {
 /** WCAG relative luminance of an encoded sRGB color. */
 const luminance = (r: number, g: number, b: number) =>
   0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+export { luminance as encodedLuminance };
 
 /**
  * Lift an encoded sRGB color to the relative luminance `target` when it is
