@@ -1252,6 +1252,103 @@ function markOnGrayPlate() {
   );
 }
 
+// --- round 15: ink on a transparent canvas ------------------------------------
+// Ink that stands on the canvas takes a tone that reads on a dark and on a
+// white page; ink on a panel that the image brings keeps its bright tone.
+// test/canvas.test.ts checks places in these images: keep the two in step.
+
+/** Labels and arrows on the canvas between light boxes with black text in them. */
+function lightBoxesOnCanvas() {
+  const box = (x, title, lines) =>
+    `<rect x="${x}" y="80" width="180" height="130" rx="8" fill="#eef2f6"/>` +
+    text(x + 90, 112, title, { size: 18, weight: 700, anchor: 'middle' }) +
+    lines.map((s, i) => text(x + 90, 138 + i * 20, s, { size: 13, anchor: 'middle' })).join('') +
+    // A bar in the box, to look at without a font.
+    `<rect x="${x + 30}" y="188" width="120" height="8" fill="#000"/>`;
+  const arrow = (x) =>
+    `<path d="M${x},145 h44" stroke="#000" stroke-width="3" fill="none"/>` +
+    `<path d="M${x + 56},145 l-14,-7 v14 z" fill="#000"/>`;
+  return (
+    text(20, 40, 'How a page is built', { size: 22, weight: 700 }) +
+    box(20, 'Generator', ['reads the templates', 'and writes one file']) +
+    box(270, 'Bundler', ['collects the styles', 'and the small scripts']) +
+    box(520, 'Uploader', ['compares the hashes', 'and sends the rest']) +
+    arrow(206) +
+    arrow(456) +
+    text(230, 130, 'HTML', { size: 12, anchor: 'middle' }) +
+    text(480, 130, 'files', { size: 12, anchor: 'middle' }) +
+    `<rect x="20" y="236" width="120" height="8" fill="#000"/>` +
+    text(150, 246, 'One run takes about four seconds on a laptop.', { size: 14 })
+  );
+}
+
+/**
+ * Boxes stacked behind each other: thick black outlines, vivid fills and a
+ * dark band as a shadow, joined by connectors. The outlines take a tone close
+ * to that of the fills, and show against the page and the band all the same.
+ */
+function stackedBoxesOnCanvas() {
+  const stack = (x, y, fill, band, label) =>
+    [2, 1, 0]
+      .map(
+        (k) =>
+          `<rect x="${x + k * 10}" y="${y - k * 10}" width="150" height="70" fill="${fill}" stroke="#000" stroke-width="4"/>` +
+          `<rect x="${x + k * 10 + 2}" y="${y - k * 10 + 58}" width="146" height="10" fill="${band}"/>`,
+      )
+      .join('') + text(x + 75, y + 36, label, { size: 17, weight: 700, anchor: 'middle' });
+  const wire = (d) => `<path d="${d}" stroke="#000" stroke-width="4" fill="none"/>`;
+  return (
+    wire('M192,95 H250') +
+    wire('M432,95 H490') +
+    wire('M325,132 V206') +
+    stack(40, 60, '#f0641e', '#5a2106', 'Web') +
+    stack(260, 60, '#2ea043', '#0c3316', 'API') +
+    stack(480, 60, '#d6409f', '#4d1238', 'Queue') +
+    stack(260, 230, '#2f81f7', '#0b2a57', 'Workers') +
+    text(40, 290, 'Every tier scales out', { size: 18 })
+  );
+}
+
+/** Dark colors on the canvas: brown, dark green, navy, maroon and black. */
+function darkShapesOnCanvas() {
+  return (
+    `<rect x="62" y="110" width="26" height="70" fill="#5b3a21"/>` +
+    `<circle cx="75" cy="70" r="46" fill="#14532d"/>` +
+    `<rect x="160" y="40" width="100" height="140" rx="12" fill="#0d2192"/>` +
+    `<path d="M300,180 l55,-140 l55,140 z" fill="#6e0f19"/>` +
+    `<circle cx="500" cy="110" r="55" fill="none" stroke="#000" stroke-width="26"/>` +
+    text(20, 230, 'Oak & Anchor', { size: 32, weight: 800, fill: '#0d2192' })
+  );
+}
+
+/** Nine gray steps from black to a middle gray on the canvas. */
+const GRAY_STEPS = [0, 18, 36, 54, 72, 90, 108, 126, 144];
+function grayStepsOnCanvas() {
+  return (
+    GRAY_STEPS.map(
+      (v, i) =>
+        `<rect x="${15 + i * 60}" y="50" width="58" height="60" fill="rgb(${v},${v},${v})"/>` +
+        text(44 + i * 60, 132, String(i + 1), { size: 14, anchor: 'middle' }),
+    ).join('') + text(20, 34, 'Load, from high to low', { size: 16 })
+  );
+}
+
+/**
+ * A black line that runs from the canvas across vivid boxes of just the
+ * brightness its new tone has: on the boxes it would be gone.
+ */
+function lineOverBoxes() {
+  return (
+    ['#f0641e', '#2ea043', '#d6409f']
+      .map(
+        (fill, i) => `<rect x="${50 + i * 180}" y="30" width="150" height="120" fill="${fill}"/>`,
+      )
+      .join('') +
+    `<path d="M20,70 H580 M20,110 H580" stroke="#000" stroke-width="4" fill="none"/>` +
+    `<path d="M20,180 H120" stroke="#000" stroke-width="4" fill="none"/>`
+  );
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const flow = svgDoc(640, 400, flowchart());
@@ -1603,6 +1700,22 @@ async function main() {
     );
   }
 
+  // round 15: ink on a transparent canvas
+  for (const [name, w, h, body] of [
+    ['canvas-light-boxes.png', 720, 270, lightBoxesOnCanvas()],
+    ['canvas-stacked-boxes.png', 680, 330, stackedBoxesOnCanvas()],
+    ['canvas-dark-shapes.png', 580, 250, darkShapesOnCanvas()],
+    ['canvas-gray-steps.png', 570, 150, grayStepsOnCanvas()],
+    ['canvas-line-over-box.png', 600, 200, lineOverBoxes()],
+  ]) {
+    await save(
+      name,
+      await render(svgDoc(w, h, body))
+        .png()
+        .toBuffer(),
+    );
+  }
+
   // signals disagree
   await save(
     'banner-gradient.png',
@@ -1774,6 +1887,53 @@ async function main() {
             `<rect x="40" y="${62 + i * 22}" width="${w}" height="8" fill="${['#cdd6f4', '#89b4fa', '#cdd6f4', '#a6e3a1', '#cdd6f4'][i]}"/>`,
         )
         .join(''),
+  );
+  // Ink on a transparent canvas. Bars stand in for words: what an SVG shows
+  // here must not depend on the fonts of the machine.
+  const words = (x, y, widths, attrs, height = 10) =>
+    widths
+      .map(
+        (w, i) =>
+          `<rect ${attrs} x="${x + widths.slice(0, i).reduce((a, b) => a + b + 8, 0)}" y="${y}" width="${w}" height="${height}"/>`,
+      )
+      .join('');
+  // One rule paints the labels on the canvas and the text in the panel.
+  await svgFile(
+    'svg-canvas-shared.svg',
+    480,
+    240,
+    `<style>\n  .ink { fill: #1f2328; }\n  .wire { stroke: #1f2328; stroke-width: 3; fill: none; }\n  .box { fill: #eef2f6; }\n</style>` +
+      `<rect class="box" x="10" y="32" width="460" height="176" rx="6"/>` +
+      words(30, 60, [40, 60, 24, 90], 'class="ink"') +
+      words(30, 84, [70, 50, 110], 'class="ink"') +
+      words(30, 150, [60, 30, 34, 80], 'class="ink"') +
+      words(30, 174, [36, 82, 60], 'class="ink"') +
+      `<path class="wire" d="M30,120 H450"/>` +
+      words(10, 8, [80, 50, 100], 'class="ink"', 14) +
+      words(10, 218, [40, 90, 30, 60], 'class="ink"', 14) +
+      `<path class="wire" d="M300,225 H450"/>`,
+  );
+  // Black text on a panel of 85% white, and on the canvas around it.
+  await svgFile(
+    'svg-canvas-translucent.svg',
+    480,
+    240,
+    `<rect x="10" y="32" width="460" height="176" rx="8" fill="#ffffff" fill-opacity="0.85"/>` +
+      words(30, 60, [60, 90, 40, 70], 'fill="#000000"') +
+      words(30, 84, [80, 30, 110], 'fill="#000000"') +
+      words(30, 150, [40, 90, 30, 60], 'fill="#000000"') +
+      words(10, 8, [80, 50, 100], 'fill="#000000"', 14) +
+      words(10, 218, [40, 90, 30, 60], 'fill="#000000"', 14),
+  );
+  // Navy on a panel of 50% light gray that fills the image: on a white page
+  // the dark panel comes out middle gray, and the ink on it is gone.
+  await svgFile(
+    'svg-canvas-half-panel.svg',
+    480,
+    160,
+    `<rect width="480" height="160" fill="#e5e5e5" opacity="0.5"/>` +
+      `<path d="M190,70 l50,-50 l50,50 l-50,30 z" fill="#31369e"/>` +
+      words(120, 116, [60, 90, 70], 'fill="#1d2167"', 14),
   );
   console.log(`fixtures written to ${OUT}`);
 }

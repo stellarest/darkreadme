@@ -69,5 +69,13 @@
   "svg-dark-panel.svg": { "decision": "skip", "reason": "already-dark" },
   "logo-dark-badge.png": { "decision": "convert", "reason": "dark-on-transparent" },
   "panel-dark-half.png": { "decision": "skip", "reason": "uncertain" },
-  "logo-gray-plate.png": { "decision": "skip", "reason": "theme-neutral" }
+  "logo-gray-plate.png": { "decision": "skip", "reason": "theme-neutral" },
+  "canvas-light-boxes.png": { "decision": "convert", "reason": "light-background" },
+  "canvas-stacked-boxes.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-dark-shapes.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-gray-steps.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-line-over-box.png": { "decision": "skip", "reason": "uncertain" },
+  "svg-canvas-shared.svg": { "decision": "convert", "reason": "light-background" },
+  "svg-canvas-translucent.svg": { "decision": "convert", "reason": "light-background" },
+  "svg-canvas-half-panel.svg": { "decision": "skip", "reason": "uncertain" }
 }
