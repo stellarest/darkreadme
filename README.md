@@ -215,8 +215,8 @@ again, remove the `<picture>` and the `.dark` file by hand.
 
 ## GitHub Action
 
-The repository is also a composite action that runs the published package with
-`npx`.
+The repository is also a composite action that installs the published package
+from npm, outside your checkout, and runs it.
 
 | Input          | Default     | Meaning                                                     |
 | -------------- | ----------- | ----------------------------------------------------------- |

@@ -88,9 +88,19 @@ authors: `corpus/` is git-ignored and must never be committed.
 
 ## Releasing (maintainers)
 
-1. Update the version in `package.json`, the `version` default in
-   `action.yml` and the version in the README examples, and add a
-   `CHANGELOG.md` entry.
-2. `npm test`, `npm run lint`, `npm run typecheck`, `npm pack --dry-run`.
-3. Publish to npm, then tag the release (`v0.1.0`) so that the action can be
-   used as `stellarest/darkreadme@v0.1.0`.
+1. Update the version in `package.json` and `package-lock.json`
+   (`npm version --no-git-tag-version X.Y.Z`), the `version` default in
+   `action.yml` and the version in the README (the sample output, the input
+   table and the workflow examples), and date the `CHANGELOG.md` entry. Run
+   `npm run build` and `node dist/cli.js --write --refresh README.md`, so that
+   `.darkreadme.json` names the new version. Commit, but do not push yet.
+2. Check the commit: `npm test`, `npm run lint`, `npm run typecheck`,
+   `node dist/cli.js --check` and `npm pack --dry-run`.
+3. Publish to npm from that commit: `npm publish`.
+4. Push to `main` and wait until every workflow passes.
+5. Tag the same commit `vX.Y.Z`, push the tag and create the GitHub release,
+   so that the action can be used as `stellarest/darkreadme@vX.Y.Z`.
+
+Publishing comes before the push because this repository runs its own action
+(`uses: ./`), which installs the version named in `action.yml` from npm and
+fails while that version is not there.
