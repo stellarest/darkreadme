@@ -555,12 +555,16 @@ export function measureColorOrder(
 
 /**
  * The pixels of a region plan that say nothing about the order of a scale:
- * pictures, which are kept whole whatever they show, and the pixels the plan
- * colors on purpose (suppressed shadows, the fringe of a kept region).
+ * pictures and figures, which are kept whole whatever they show, and the
+ * pixels the plan colors on purpose (suppressed shadows, the fringe of a kept
+ * region). With `figures` false, figures do take part.
  */
-export function unorderedPixels(plan: RegionPlan): Uint8Array {
+export function unorderedPixels(plan: RegionPlan, figures = true): Uint8Array {
   const mask = new Uint8Array(plan.width * plan.height);
-  for (let i = 0; i < mask.length; i++) if (plan.kind[i] === 2) mask[i] = 1;
+  for (let i = 0; i < mask.length; i++) {
+    const kind = plan.kind[i] as number;
+    if (kind === 2 || (figures && kind === 3)) mask[i] = 1;
+  }
   for (let k = 0; k < plan.overrides; k++) mask[plan.overrideIndex[k] as number] = 1;
   return mask;
 }

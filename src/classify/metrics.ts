@@ -100,7 +100,10 @@ export function measure(image: RgbaImage, plan?: RegionPlan): ImageMetrics {
           const b = data[i + 2] as number;
           tVisible++;
           const kept = keep !== undefined && keep[i >> 2] === 1;
-          if (kept) tKept++;
+          // A figure on the canvas is kept, but it is no picture that was
+          // found: where one has photographic tiles, another photo of the
+          // image may not be a figure, and would be converted in part.
+          if (kept && plan?.kind[i >> 2] !== 3) tKept++;
           else if (r < LIGHT_MIN || g < LIGHT_MIN || b < LIGHT_MIN) tLoose++;
           const bin5 = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
           hist[bin5]!++;
@@ -270,6 +273,7 @@ export function measure(image: RgbaImage, plan?: RegionPlan): ImageMetrics {
             keptShare: share(s.kept, s.visible),
             keptVividShare: share(s.keptVivid, s.visible),
             keptPictureShare: share(s.keptPicture, s.visible),
+            keptFigureShare: share(s.keptFigure, s.visible),
             pictures: s.pictures,
             uncleanPictureShare: share(s.uncleanPicture, s.visible),
             paperShare: share(s.paper, s.visible),

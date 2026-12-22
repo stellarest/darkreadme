@@ -135,7 +135,7 @@ describe('convertSvg: ink on a transparent canvas', () => {
     expect(at(image, 20, 14)).toBe(dark(0, 0, 0)); // on the canvas
   });
 
-  it('gives the bytes of version 0.1.1 with --bright-ink', async () => {
+  it('inverts dark ink in full with --bright-ink, as version 0.1.1 did', async () => {
     for (const name of ['svg-canvas-shared.svg', 'svg-default-fill.svg']) {
       const source = await fixtureText(name);
       const { svg: out, canvasInk } = await convertSvg(source, t, { brightInk: true });

@@ -5,9 +5,15 @@
 
 import sharp from 'sharp';
 import { createBaseMapping, type BaseMapping } from '../color/base.js';
-import { createCanvasTone } from '../color/canvas.js';
 import type { DarkTransform, Rgb8 } from '../color/transform.js';
-import { applyCanvasInk, hasCanvas, locateCanvasInk, type CanvasInkMask } from './canvas.js';
+import {
+  applyCanvasInk,
+  createInkTones,
+  hasCanvas,
+  locateCanvasInk,
+  type CanvasInkMask,
+  type InkOptions,
+} from './canvas.js';
 import { measureColorOrder, unorderedPixels, type ColorOrder } from './order.js';
 import { decodeRgba, type RgbaImage } from './pixels.js';
 import { isLossy, probeRaster, type RasterInfo } from './probe.js';
@@ -115,29 +121,33 @@ export interface PixelConversion {
   /** The color ramps of the input and whether `image` shows them in order. */
   order: ColorOrder;
   /**
-   * The ink that stands on the transparent canvas and took the tone that
-   * reads on both pages; absent when there is none.
+   * The ink that stands on the transparent canvas and took a tone of its own
+   * (`canvas.ts`); absent when there is none.
    */
   canvasInk?: CanvasInkMask;
 }
 
 /** What an author may ask of a conversion, raster or SVG. */
-export interface ConversionOptions {
+export interface ConversionOptions extends InkOptions {
   /**
-   * `--bright-ink`: ink on a transparent canvas takes the full foreground
-   * color, although it does not read on a light page. Default false.
+   * Development aid: `false` maps figures on a transparent canvas like
+   * everything else instead of keeping them. Default true.
    */
-  brightInk?: boolean;
+  figures?: boolean;
 }
 
 /**
- * The dark variant of decoded pixels. Ink on a transparent canvas gets the
- * tone that reads on both pages (`canvas.ts`), whichever engine made it, and
- * the order guard (SPEC 4.3) judges the result: the selective transform
- * first; when it would fold a color scale (part kept, part mapped) and the
- * image holds no picture, the uniform color function, provided that one keeps
- * the order. Otherwise the selective result is returned with
- * `order.scrambled` set, and the classifier skips the image.
+ * The dark variant of decoded pixels. Ink on a transparent canvas gets its
+ * tone (`canvas.ts`), whichever engine made it, and the order guard (SPEC 4.3)
+ * judges the result: the selective transform first; when it would fold a color
+ * scale (part kept, part mapped) and the image holds no picture, the uniform
+ * color function, provided that one keeps the order. Otherwise the selective
+ * result is returned with `order.scrambled` set, and the classifier skips the
+ * image.
+ *
+ * Ink that keeps its tone because it reads (`color/readable.ts`) may be what
+ * folds the scale: its middle would stay while its ends trade places. The
+ * scale comes first, so either engine gets a second try without that rule.
  */
 export function convertPixels(
   before: RgbaImage,
@@ -146,28 +156,59 @@ export function convertPixels(
   plan: RegionPlan,
   options: ConversionOptions = {},
 ): PixelConversion {
-  const tones = !options.brightInk && hasCanvas(before) ? createCanvasTone(base.bg, base.fg) : null;
-  /** Even out the ink on the canvas, in place; returns the pixels that changed. */
-  const even = (image: RgbaImage, engine: PixelConversion['engine']) => {
-    if (!tones) return {};
+  const canvas = hasCanvas(before);
+  const make = (engine: PixelConversion['engine'], readableInk: boolean) => {
     const selective = engine === 'selective';
-    const ink = locateCanvasInk(before, image, tones, selective, selective ? plan.keep : undefined);
-    if (ink.pixels === 0) return {};
-    return { canvasInk: applyCanvasInk(image, ink) };
+    const image = { ...before, data: Buffer.from(before.data) };
+    if (selective) transformPixelsSelective(image, base, plan);
+    else transformPixels(image, transform);
+    let canvasInk: CanvasInkMask | undefined;
+    let readable = false;
+    if (canvas) {
+      const normal = (c: Rgb8) =>
+        selective ? base.rgb8(c[0], c[1], c[2]) : transform.rgb8(c[0], c[1], c[2]);
+      const tones = createInkTones(base.bg, base.fg, normal, selective, {
+        ...options,
+        readableInk,
+      });
+      const ink = locateCanvasInk(before, image, tones, selective ? plan.keep : undefined);
+      if (ink.pixels > 0) canvasInk = applyCanvasInk(image, ink);
+      readable = ink.reads.includes(1);
+    }
+    const order = measureOrder(before, image, base.bg, selective ? plan : undefined);
+    const made: PixelConversion = { image, engine, order, ...(canvasInk ? { canvasInk } : {}) };
+    return { made, readable };
   };
+  /** The result of an engine: with the rule for readable ink, or without when only that keeps the order. */
+  const convert = (engine: PixelConversion['engine']) => {
+    const { made, readable } = make(engine, options.readableInk !== false);
+    if (!made.order.scrambled || !readable) return made;
+    const strict = make(engine, false).made;
+    return strict.order.scrambled ? made : strict;
+  };
+  const selective = convert('selective');
+  if (!selective.order.scrambled || plan.stats.pictures > 0) return selective;
+  const uniform = convert('uniform');
+  return uniform.order.scrambled ? selective : uniform;
+}
 
-  const image = { ...before, data: Buffer.from(before.data) };
-  transformPixelsSelective(image, base, plan);
-  const evened = even(image, 'selective');
-  const order = measureColorOrder(before, image, LIGHT_PAGE, base.bg, unorderedPixels(plan));
-  const selective: PixelConversion = { image, engine: 'selective', order, ...evened };
-  if (!order.scrambled || plan.stats.pictures > 0) return selective;
-  const uniform = { ...before, data: Buffer.from(before.data) };
-  transformPixels(uniform, transform);
-  const uniformEvened = even(uniform, 'uniform');
-  const inverted = measureColorOrder(before, uniform, LIGHT_PAGE, base.bg);
-  if (inverted.scrambled) return selective;
-  return { image: uniform, engine: 'uniform', order: inverted, ...uniformEvened };
+/**
+ * The order of the color scales in a variant. What the plan keeps for itself
+ * (pictures, figures) takes no part, with one exception: a scale of the mapped
+ * part that goes on in a figure, like a legend next to a heatmap, has to show
+ * the same tones in both.
+ */
+export function measureOrder(
+  before: RgbaImage,
+  after: RgbaImage,
+  bg: Rgb8,
+  plan?: RegionPlan,
+): ColorOrder {
+  if (!plan) return measureColorOrder(before, after, LIGHT_PAGE, bg);
+  const order = measureColorOrder(before, after, LIGHT_PAGE, bg, unorderedPixels(plan));
+  if (plan.stats.keptFigure === 0 || order.ramps === 0 || order.scrambled) return order;
+  const all = measureColorOrder(before, after, LIGHT_PAGE, bg, unorderedPixels(plan, false));
+  return all.scrambled ? all : order;
 }
 
 function countColors(data: Buffer, limit: number): number {
@@ -298,6 +339,7 @@ export async function transformRaster(
     const plan = analyzeRegions(image, base, {
       shadows: options.shadows ?? true,
       lossy: isLossy(info),
+      figures: options.figures ?? true,
     });
     image = convertPixels(image, transform, base, plan, options).image;
   }

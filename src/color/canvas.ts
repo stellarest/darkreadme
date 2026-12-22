@@ -85,6 +85,29 @@ const smoothstep = (from: number, to: number, v: number) => {
 };
 const luminanceOf = (c: Rgb) => encodedLuminance(c[0], c[1], c[2]);
 
+/** The color on the way from the dark `from` to `to` whose luminance is `goal`. */
+export function between(from: Rgb, to: Rgb, goal: number): Rgb {
+  let lo = 0;
+  let hi = 1;
+  const at = (t: number): Rgb => [
+    from[0] + (to[0] - from[0]) * t,
+    from[1] + (to[1] - from[1]) * t,
+    from[2] + (to[2] - from[2]) * t,
+  ];
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    if (luminanceOf(at(mid)) < goal) lo = mid;
+    else hi = mid;
+  }
+  return at(hi);
+}
+
+/** Does an 8-bit color lie on the line from `from` to `to`, up to rounding? */
+export function isBetween(color: Rgb, from: Rgb, to: Rgb): boolean {
+  const line = between(from, to, luminanceOf(color));
+  return line.every((v, c) => Math.abs(v - (color[c] as number)) <= ROUNDING);
+}
+
 /** The canvas tones for a pair of page colors, or null when they need none. */
 export function createCanvasTone(bg8: Rgb8, fg8: Rgb8): CanvasTone | null {
   const bg = [bg8[0] / 255, bg8[1] / 255, bg8[2] / 255] as const;
@@ -103,21 +126,7 @@ export function createCanvasTone(bg8: Rgb8, fg8: Rgb8): CanvasTone | null {
   const slope = (Math.log(top) - logKnee) / (Math.log(high) - logKnee);
 
   /** `color` blended toward `--bg` until its luminance is `goal`. */
-  const lowered = (color: Rgb, goal: number): Rgb => {
-    let lo = 0;
-    let hi = 1;
-    const at = (t: number): Rgb => [
-      bg[0] + (color[0] - bg[0]) * t,
-      bg[1] + (color[1] - bg[1]) * t,
-      bg[2] + (color[2] - bg[2]) * t,
-    ];
-    for (let i = 0; i < 20; i++) {
-      const mid = (lo + hi) / 2;
-      if (luminanceOf(at(mid)) < goal) lo = mid;
-      else hi = mid;
-    }
-    return at(hi);
-  };
+  const lowered = (color: Rgb, goal: number): Rgb => between(bg, color, goal);
 
   const rgb = (src: Rgb, out: Rgb, keepsVivid: boolean): Rgb => {
     const normal = luminanceOf(out);
@@ -138,9 +147,7 @@ export function createCanvasTone(bg8: Rgb8, fg8: Rgb8): CanvasTone | null {
     if (goal >= normal) return out;
     // A gray lies on the line from `--bg` to `--fg`, up to rounding. Taking
     // the new tone from that line itself keeps the grays in order, step by step.
-    const line = lowered(fg, normal);
-    const neutral = line.every((v, c) => Math.abs(v - (out[c] as number)) <= ROUNDING);
-    const gray = lowered(neutral ? fg : out, goal);
+    const gray = lowered(isBetween(out, bg, fg) ? fg : out, goal);
     const colored =
       smoothstep(COLORED_FROM, COLORED_FULL, hue) * smoothstep(1, COLOR_FADE, contrast / knee);
     if (colored <= 0) return gray;

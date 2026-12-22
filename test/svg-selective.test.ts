@@ -3,7 +3,8 @@ import { createBaseMapping } from '../src/color/base.js';
 import { classifyImage } from '../src/classify/index.js';
 import { convertImage } from '../src/convert.js';
 import { createCanvasTone } from '../src/color/canvas.js';
-import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
+import { createReadableTone } from '../src/color/readable.js';
+import { createDarkTransform, DEFAULT_BG, DEFAULT_FG, type Rgb8 } from '../src/color/transform.js';
 import type { RgbaImage } from '../src/raster/pixels.js';
 import { analyzeRegions } from '../src/raster/regions.js';
 import { decodeRgba } from '../src/raster/pixels.js';
@@ -377,11 +378,15 @@ describe('convertSvg: fallback to the uniform color function', () => {
     const result = await convertSvg(source, t);
     expect(result.engine).toMatchObject({ engine: 'uniform', fallback: 'animated colors' });
     // The square stands on the canvas, and no slot could be located: they all
-    // take the canvas tone of what the uniform function makes of them.
-    expect(result.svg).toBe(
-      rewriteSvg(source, (rgb) => tones.rgb8(rgb, t.rgb8(rgb[0], rgb[1], rgb[2]), false)).svg,
-    );
-    expect((await convertSvg(source, t, { brightInk: true })).svg).toBe(uniform(source));
+    // take the canvas tone of what the uniform function makes of them, but for
+    // the red, which reads on the dark page as it is.
+    const canvasTone = (rgb: Rgb8) => tones.rgb8(rgb, t.rgb8(rgb[0], rgb[1], rgb[2]), false);
+    const readable = createReadableTone(DEFAULT_BG, DEFAULT_FG, canvasTone);
+    expect(result.svg).toBe(rewriteSvg(source, (rgb) => readable.rgb8(rgb, canvasTone(rgb))).svg);
+    // Without that rule.
+    const off = { readableInk: false };
+    expect((await convertSvg(source, t, off)).svg).toBe(rewriteSvg(source, canvasTone).svg);
+    expect((await convertSvg(source, t, { ...off, brightInk: true })).svg).toBe(uniform(source));
   });
 
   it('when the SVG cannot be rewritten safely, without rendering it', async () => {

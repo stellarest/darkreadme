@@ -28,10 +28,11 @@ import { createBaseMapping } from '../color/base.js';
 import type { DarkTransform } from '../color/transform.js';
 import type { CanvasInkMask } from '../raster/canvas.js';
 import { depthInside, distanceTo } from '../raster/morph.js';
-import { measureColorOrder, unorderedPixels, type ColorOrder } from '../raster/order.js';
+import { measureColorOrder, type ColorOrder } from '../raster/order.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
+import { findFigures } from '../raster/figures.js';
 import { analyzeRegions, type RegionPlan } from '../raster/regions.js';
-import { LIGHT_PAGE, type ConversionOptions } from '../raster/transform.js';
+import { LIGHT_PAGE, measureOrder, type ConversionOptions } from '../raster/transform.js';
 import type { SvgEngineMetrics } from '../types.js';
 import { evenSvgInk, type SlotPaint } from './canvas.js';
 import { hex, marker, markerIndex, MARKER_RENDERING, renderLike } from './markers.js';
@@ -57,6 +58,12 @@ export const SVG_SELECTIVE = {
    * each, unless there are more of them than this.
    */
   probes: 8,
+  /** The same, to tell the gradient of a figure from the rest: more depends on it. */
+  figureProbes: 32,
+  /** A slot paints a part of a figure, or of what is around it, from this many pixels. */
+  figurePixels: 4,
+  /** Largest share of a figure that may come out different, for the pixels at its edge. */
+  figureChanged: 0.001,
 } as const;
 
 /** What `engine.conflict` says when a shared color could not be split. */
@@ -74,6 +81,12 @@ export interface SvgConversion {
   raster?: SvgRaster;
   /** The region plan of that rendering, when the selective engine was used. */
   plan?: RegionPlan;
+  /**
+   * The figures on the transparent canvas that the uniform engine left as they
+   * are, one byte per pixel of the rendering. (With the selective engine they
+   * are part of `plan`.)
+   */
+  figures?: Uint8Array;
   /** A rendering of `svg` at the size of `raster`, when one was made. */
   variant?: RgbaImage;
   /**
@@ -105,7 +118,8 @@ export async function convertSvg(
   transform: DarkTransform,
   options: ConversionOptions = {},
 ): Promise<SvgConversion> {
-  return finishSvg(source, transform, await convertSvgUnguarded(source, transform), options);
+  const made = await convertSvgUnguarded(source, transform, options);
+  return finishSvg(source, transform, made, options);
 }
 
 /**
@@ -123,41 +137,60 @@ export async function finishSvg(
   conversion: SvgConversion,
   options: ConversionOptions = {},
 ): Promise<SvgConversion> {
-  const { raster, plan } = conversion;
+  const { raster, plan, figures } = conversion;
   if (!raster || conversion.themed || conversion.unsafe.length > 0) return conversion;
   const { bg, fg } = transform.options;
-  const even = (made: SvgConversion) =>
-    options.brightInk ? made : evenSvgInk(source, made, bg, fg);
-  const evened = await even(conversion);
-  const variant = evened.variant ?? (await renderLike(evened.svg, raster));
-  if (!variant) return evened;
+  const base = createBaseMapping({ bg, fg });
+  const even = (made: SvgConversion, readableInk: boolean) =>
+    evenSvgInk(
+      source,
+      made,
+      bg,
+      fg,
+      made.engine.engine === 'selective'
+        ? (c) => base.rgb8(c[0], c[1], c[2])
+        : (c) => transform.rgb8(c[0], c[1], c[2]),
+      { ...options, readableInk },
+    );
   const selective = conversion.engine.engine === 'selective' && plan !== undefined;
-  const order = measureColorOrder(
-    raster.image,
-    variant,
-    LIGHT_PAGE,
-    bg,
-    selective ? unorderedPixels(plan) : undefined,
-  );
-  const guarded = { ...evened, variant, order };
-  if (!order.scrambled || !selective || plan.stats.pictures > 0) return guarded;
+  /** With the tones for ink on the canvas, and the order of the scales in the result. */
+  const judged = async (made: SvgConversion, readableInk: boolean, kept?: RegionPlan) => {
+    const evened = await even(made, readableInk);
+    const variant = evened.variant ?? (await renderLike(evened.svg, raster));
+    if (!variant) return null;
+    const order = kept
+      ? measureOrder(raster.image, variant, bg, kept)
+      : measureColorOrder(raster.image, variant, LIGHT_PAGE, bg, made.figures);
+    return { ...evened, variant, order };
+  };
+  /** Ink that keeps its tone because it reads may be what folds a scale: a second try without. */
+  const best = async (made: SvgConversion, kept?: RegionPlan) => {
+    const first = await judged(made, options.readableInk !== false, kept);
+    if (!first?.order.scrambled || !first.canvasInk || options.readableInk === false) return first;
+    const strict = await judged(made, false, kept);
+    return strict && !strict.order.scrambled ? strict : first;
+  };
+  const guarded = await best(conversion, selective ? plan : undefined);
+  if (!guarded) return even(conversion, options.readableInk !== false);
+  if (!guarded.order.scrambled) return guarded;
+  // The uniform function, for the whole image: a scale it inverts must not
+  // have a part that stays.
+  if (selective ? plan.stats.pictures > 0 : !figures) return guarded;
   const uniform = rewriteSvg(source, (rgb) => transform.rgb8(rgb[0], rgb[1], rgb[2]));
-  const inverted = await even({
+  const inverted = await best({
     svg: uniform.svg,
     themed: false,
     unsafe: [],
-    engine: { ...conversion.engine, engine: 'uniform', fallback: SCALE_FALLBACK },
+    engine: selective
+      ? { ...conversion.engine, engine: 'uniform', fallback: SCALE_FALLBACK }
+      : conversion.engine,
     raster,
-    plan,
+    ...(plan ? { plan } : {}),
     ...(conversion.paint
       ? { paint: uniformPaint(uniform.slots, transform, conversion.paint) }
       : {}),
   });
-  const invertedVariant = inverted.variant ?? (await renderLike(inverted.svg, raster));
-  if (!invertedVariant) return guarded;
-  const invertedOrder = measureColorOrder(raster.image, invertedVariant, LIGHT_PAGE, bg);
-  if (invertedOrder.scrambled) return guarded;
-  return { ...inverted, variant: invertedVariant, order: invertedOrder };
+  return inverted && !inverted.order.scrambled ? inverted : guarded;
 }
 
 /** What the slots paint when every color goes through the uniform function. */
@@ -182,6 +215,7 @@ const uniformPaint = (
 export async function convertSvgUnguarded(
   source: string,
   transform: DarkTransform,
+  options: ConversionOptions = {},
 ): Promise<SvgConversion> {
   const uniform = rewriteSvg(source, (rgb) => transform.rgb8(rgb[0], rgb[1], rgb[2]));
   const used = uniform.slots.filter((slot) => slot.used).length;
@@ -249,23 +283,17 @@ export async function convertSvgUnguarded(
   }
   const locatedShare = visible > 0 ? Math.round((located / visible) * 1000) / 1000 : 0;
   const found = { slots: used, locatedShare };
-  if (locatedShare < SVG_SELECTIVE.located) {
-    return fallback('colors could not be located in the rendering', {
-      raster,
-      engine: { engine: 'uniform', ...found },
-      paint: uniformPaint(uniform.slots, transform, { painted }),
-    });
-  }
 
   // A slot that shows its marker nowhere paints through a blend (a group
   // opacity, a gradient) or paints nothing. Where it paints is what changes
   // in the rendering when its marker changes.
-  const blended = new Map<number, Int32Array>();
   const hidden: number[] = [];
   uniform.slots.forEach((slot, k) => {
     if (slot.used && pixelsOf[k] === 0) hidden.push(k);
   });
-  if (hidden.length <= SVG_SELECTIVE.probes) {
+  const locateHidden = async (limit: number) => {
+    const blended = new Map<number, Int32Array>();
+    if (hidden.length > limit) return blended;
     for (const k of hidden) {
       const probe = rewriteSvg(
         source,
@@ -294,45 +322,30 @@ export async function convertSvgUnguarded(
       }
       if (pixels.length > 0) blended.set(k, Int32Array.from(pixels));
     }
+    return blended;
+  };
+
+  const slots = uniform.slots;
+  const figures =
+    options.figures === false ? null : findFigures(raster.image, transform.options.bg);
+  if (locatedShare < SVG_SELECTIVE.located) {
+    const inverted = fallback('colors could not be located in the rendering', {
+      raster,
+      engine: { engine: 'uniform', ...found },
+      paint: uniformPaint(slots, transform, { painted }),
+    });
+    if (!figures || hidden.length > SVG_SELECTIVE.figureProbes) return inverted;
+    const blended = await locateHidden(SVG_SELECTIVE.figureProbes);
+    const kept = await keepFigures(source, transform, slots, { painted, blended }, figures, raster);
+    return kept ? { ...inverted, ...kept, figures } : inverted;
   }
+  const blended = await locateHidden(SVG_SELECTIVE.probes);
 
   // Which slots keep their color. Light content lying on a transparent canvas
   // is best kept whole (`canvasIslands`).
   const base = createBaseMapping({ bg: transform.options.bg, fg: transform.options.fg });
-  const slots = uniform.slots;
   const split = Math.max(SVG_SELECTIVE.splitPixels, located * SVG_SELECTIVE.splitShare);
-  const vote = (plan: RegionPlan): Vote => {
-    const kept = new Uint8Array(n);
-    for (let i = 0; i < n; i++) if (plan.kind[i]) kept[i] = 1;
-    const inside = depthInside(kept, width, height, SVG_SELECTIVE.band + 1);
-    const outside = distanceTo(kept, width, height, SVG_SELECTIVE.band + 1);
-    const side = new Int8Array(n);
-    const inKept = new Int32Array(slots.length);
-    const inMapped = new Int32Array(slots.length);
-    for (let i = 0; i < n; i++) {
-      if ((inside[i] as number) > SVG_SELECTIVE.band) side[i] = 1;
-      else if ((outside[i] as number) > SVG_SELECTIVE.band) side[i] = -1;
-      const slot = painted[i] as number;
-      if (slot < 0) continue;
-      if (side[i] === 1) inKept[slot]!++;
-      else if (side[i] === -1) inMapped[slot]!++;
-    }
-    for (const [slot, pixels] of blended) {
-      for (const i of pixels) {
-        if (side[i] === 1) inKept[slot]!++;
-        else if (side[i] === -1) inMapped[slot]!++;
-      }
-    }
-    const keep = new Uint8Array(slots.length);
-    const shared: number[] = [];
-    for (let k = 0; k < keep.length; k++) {
-      const a = inKept[k] as number;
-      const b = inMapped[k] as number;
-      if (Math.min(a, b) >= split) shared.push(k);
-      else if (a > b) keep[k] = 1;
-    }
-    return { plan, side, keep, shared, inKept };
-  };
+  const vote = (plan: RegionPlan) => count(slots.length, plan, { painted, blended }, split);
   const selective = (
     chosen: Vote,
     islands: boolean,
@@ -364,7 +377,39 @@ export async function convertSvgUnguarded(
     };
   };
 
-  const whole = vote(analyzeRegions(raster.image, base, { canvasIslands: true }));
+  // With figures first: they are kept to the last detail, or not at all. When
+  // the markup does not allow that, everything is as if there were none.
+  if (figures) {
+    for (const canvasIslands of [true, false]) {
+      const chosen = vote(analyzeRegions(raster.image, base, { canvasIslands, figures }));
+      const pins =
+        chosen.shared.length === 0
+          ? new Map<number, string>()
+          : await pinKeptElements(
+              source,
+              slots,
+              painted,
+              chosen,
+              SVG_SELECTIVE.figurePixels,
+              raster.density,
+            );
+      if (!pins) continue;
+      const extra = { sharedSlots: chosen.shared.length, pinned: pins.size };
+      const result =
+        chosen.shared.length === 0
+          ? selective(chosen, canvasIslands)
+          : selective(chosen, canvasIslands, extra, pins);
+      const variant = await renderLike(result.svg, raster);
+      if (
+        variant &&
+        unchanged(raster.image, variant, figures) &&
+        changedInside(raster.image, variant, chosen.side) < split
+      )
+        return { ...result, variant };
+    }
+  }
+
+  const whole = vote(analyzeRegions(raster.image, base, { canvasIslands: true, figures: false }));
   if (whole.shared.length === 0) return selective(whole, true);
 
   // A color is shared between kept content and content that changes. When
@@ -372,7 +417,7 @@ export async function convertSvgUnguarded(
   // happens to form an island), there is no mark to protect: the plain raster
   // rules decide. They must not be used to give up a mark that has colors of
   // its own, though: those would all change.
-  const plain = vote(analyzeRegions(raster.image, base));
+  const plain = vote(analyzeRegions(raster.image, base, { figures: false }));
   const givesUpAMark = slots.some(
     (slot, k) =>
       slot.used &&
@@ -424,8 +469,103 @@ interface Vote {
   inKept: Int32Array;
 }
 
-/** Pixels well inside the kept regions that differ between two renderings. */
-function changedInside(before: RgbaImage, after: RgbaImage, side: Int8Array): number {
+/** Which slots paint what the plan keeps, which the rest, and which both. */
+function count(
+  slots: number,
+  plan: RegionPlan,
+  located: Required<Pick<SlotPaint, 'painted' | 'blended'>>,
+  split: number,
+): Vote {
+  const { width, height, kind } = plan;
+  const n = kind.length;
+  const kept = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (kind[i]) kept[i] = 1;
+  const inside = depthInside(kept, width, height, SVG_SELECTIVE.band + 1);
+  const outside = distanceTo(kept, width, height, SVG_SELECTIVE.band + 1);
+  const side = new Int8Array(n);
+  const inKept = new Int32Array(slots);
+  const inMapped = new Int32Array(slots);
+  const inFigure = new Int32Array(slots);
+  for (let i = 0; i < n; i++) {
+    // The outline of a figure is where the canvas begins: it is no guess.
+    if ((inside[i] as number) > SVG_SELECTIVE.band || kind[i] === 3) side[i] = 1;
+    else if ((outside[i] as number) > SVG_SELECTIVE.band) side[i] = -1;
+  }
+  const add = (slot: number, i: number) => {
+    if (side[i] === 1) inKept[slot]!++;
+    else if (side[i] === -1) inMapped[slot]!++;
+    if (kind[i] === 3) inFigure[slot]!++;
+  };
+  for (let i = 0; i < n; i++) if ((located.painted[i] as number) >= 0) add(located.painted[i]!, i);
+  for (const [slot, pixels] of located.blended) for (const i of pixels) add(slot, i);
+  const keep = new Uint8Array(slots);
+  const shared: number[] = [];
+  for (let k = 0; k < slots; k++) {
+    const a = inKept[k] as number;
+    const b = inMapped[k] as number;
+    // The pupils of a mascot are small, and must not change with the text.
+    const detail = (inFigure[k] as number) >= SVG_SELECTIVE.figurePixels;
+    if (Math.min(a, b) >= (detail ? SVG_SELECTIVE.figurePixels : split)) shared.push(k);
+    else if (a > b) keep[k] = 1;
+  }
+  return { plan, side, keep, shared, inKept };
+}
+
+/** Do all pixels of the figures look the same in both renderings, give or take a few at the edge? */
+function unchanged(before: RgbaImage, after: RgbaImage, figures: Uint8Array): boolean {
+  let pixels = 0;
+  for (const figure of figures) pixels += figure;
+  return (
+    changedInside(before, after, figures) <=
+    Math.max(SVG_SELECTIVE.figurePixels, pixels * SVG_SELECTIVE.figureChanged)
+  );
+}
+
+/**
+ * The uniform conversion with the figures left as they are: a slot that paints
+ * in a figure only stays as written, one that paints both is pinned on the
+ * elements of the figure. Null when that cannot be done, or when a rendering
+ * shows that a figure changed all the same.
+ */
+async function keepFigures(
+  source: string,
+  transform: DarkTransform,
+  slots: SvgSlot[],
+  located: Required<Pick<SlotPaint, 'painted' | 'blended'>>,
+  figures: Uint8Array,
+  raster: SvgRaster,
+): Promise<Pick<SvgConversion, 'svg' | 'paint' | 'variant'> | null> {
+  const { width, height } = raster.image;
+  // A plan that keeps the figures and nothing else.
+  const plan = { width, height, kind: figures.map((figure) => 3 * figure) } as RegionPlan;
+  const vote = count(slots.length, plan, located, SVG_SELECTIVE.figurePixels);
+  const pins =
+    vote.shared.length > 0
+      ? await pinKeptElements(
+          source,
+          slots,
+          located.painted,
+          vote,
+          SVG_SELECTIVE.figurePixels,
+          raster.density,
+        )
+      : new Map<number, string>();
+  if (!pins) return null;
+  const inverted = uniformPaint(slots, transform, located);
+  const paint: SlotPaint = {
+    ...inverted,
+    colorOf: (k) => (vote.keep[k] ? null : inverted.colorOf(k)),
+    ...(pins.size > 0 ? { pins } : {}),
+  };
+  const { svg } = rewriteSvg(source, (_rgb, slot) => paint.colorOf(slot), {
+    pin: (element) => pins.get(element) ?? null,
+  });
+  const variant = await renderLike(svg, raster);
+  return variant && unchanged(raster.image, variant, figures) ? { svg, paint, variant } : null;
+}
+
+/** Pixels well inside the kept regions (1 in `side`) that differ between two renderings. */
+function changedInside(before: RgbaImage, after: RgbaImage, side: Int8Array | Uint8Array): number {
   let changed = 0;
   for (let i = 0, p = 0; i < side.length; i++, p += 4) {
     if (side[i] !== 1) continue;

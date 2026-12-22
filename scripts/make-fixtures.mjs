@@ -1349,6 +1349,135 @@ function lineOverBoxes() {
   );
 }
 
+// Figures on a transparent canvas, and ink that reads on the dark page as it is.
+
+/**
+ * A bear, 150 x 190: black outlines, a tan body, white eyes with black pupils.
+ * `ink` and `fur` are the attributes of the two colors it is drawn in most.
+ */
+function bear(x, y, ink = 'fill="#000"', fur = 'fill="#d2b48c"') {
+  const blob = (cx, cy, rx, ry, fill) =>
+    `<ellipse cx="${x + cx}" cy="${y + cy}" rx="${rx}" ry="${ry}" ${fill}/>`;
+  /** A shape with a black outline of 5 pixels. */
+  const outlined = (cx, cy, rx, ry, fill) =>
+    blob(cx, cy, rx + 5, ry + 5, ink) + blob(cx, cy, rx, ry, fill);
+  return (
+    outlined(32, 26, 17, 17, fur) +
+    outlined(118, 26, 17, 17, fur) +
+    outlined(75, 138, 52, 44, fur) +
+    outlined(75, 62, 58, 48, fur) +
+    blob(75, 142, 32, 28, 'fill="#f0dfc4"') +
+    outlined(54, 54, 14, 17, 'fill="#fff"') +
+    outlined(96, 54, 14, 17, 'fill="#fff"') +
+    blob(58, 57, 7, 9, ink) +
+    blob(92, 57, 7, 9, ink) +
+    blob(75, 82, 12, 8, ink) +
+    blob(75, 97, 9, 5, 'fill="#c2410c"')
+  );
+}
+
+/** A shield in blue, teal and gold; the wordmark next to it is in the same dark blue. */
+function emblemWithWordmark() {
+  return (
+    `<path d="M20,20 H120 V80 C120,120 90,140 70,150 C50,140 20,120 20,80 z" fill="#14b8a6"/>` +
+    `<path d="M20,20 H120 V50 H20 z" fill="#1e40af"/>` +
+    `<path d="M70,50 H120 V80 C120,120 90,140 70,150 z" fill="#fbbf24"/>` +
+    `<path d="M70,62 l8,18 h20 l-16,12 l6,20 l-18,-12 l-18,12 l6,-20 l-16,-12 h20 z" fill="#fff"/>` +
+    text(145, 104, 'Harbor', { size: 52, weight: 800, fill: '#1e40af' })
+  );
+}
+
+/** Two interlocked bands with gradients from orange to yellow, and a dark wordmark. */
+function gradientLinks() {
+  return (
+    `<defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#facc15"/></linearGradient>` +
+    `<linearGradient id="b" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ea580c"/><stop offset="1" stop-color="#fde047"/></linearGradient></defs>` +
+    `<path fill-rule="evenodd" d="M70,15 l55,35 l-55,35 l-55,-35 z M70,35 l-24,15 l24,15 l24,-15 z" fill="url(#a)"/>` +
+    `<path fill-rule="evenodd" d="M70,60 l55,35 l-55,35 l-55,-35 z M70,80 l-24,15 l24,15 l24,-15 z" fill="url(#b)"/>` +
+    `<path d="M160,45 h20 v40 h30 v18 h-50 z M225,45 h20 v58 h-20 z M260,45 h22 l20,30 v-30 h20 v58 h-22 l-20,-30 v30 h-20 z" fill="#1f2937"/>`
+  );
+}
+
+/** Slate-blue letters that read on both pages next to deep red ones that do not. */
+function slateAndRed() {
+  return (
+    text(20, 78, 'Fast', { size: 64, weight: 800, fill: '#991b1b' }) +
+    text(165, 78, 'Table', { size: 64, weight: 800, fill: '#94a3b8' }) +
+    `<rect x="20" y="96" width="320" height="6" fill="#94a3b8"/>`
+  );
+}
+
+/** Black, two middle grays and a pale gray: inverted, they have to keep their order. */
+const INK_GRAYS = [
+  [0, 20, 36],
+  [0, 66, 36],
+  [140, 116, 12],
+  [164, 140, 12],
+  [214, 166, 3],
+  [214, 180, 3],
+];
+function grayInk() {
+  return INK_GRAYS.map(
+    ([v, y, h]) => `<rect x="20" y="${y}" width="400" height="${h}" fill="rgb(${v},${v},${v})"/>`,
+  ).join('');
+}
+
+/** A white card on the canvas with vivid round icons and text on it. */
+function iconsOnCard() {
+  const icon = (x, fill, d) =>
+    `<circle cx="${x}" cy="70" r="28" fill="${fill}"/><path d="${d}" transform="translate(${x},70)" fill="none" stroke="#fff" stroke-width="5"/>`;
+  return (
+    `<rect x="10" y="10" width="440" height="190" rx="16" fill="#fff"/>` +
+    icon(75, '#e11d48', 'M-10,0 L-3,8 L11,-9') +
+    icon(175, '#38bdf8', 'M-11,0 H11') +
+    icon(275, '#22c55e', 'M-11,0 H11 M0,-11 V11') +
+    icon(375, '#f59e0b', 'M-9,-9 L9,9 M9,-9 L-9,9') +
+    ['Remove', 'Less', 'More', 'Close']
+      .map((label, i) => text(75 + i * 100, 130, label, { size: 17, anchor: 'middle' }))
+      .join('') +
+    text(230, 172, 'One click changes the list, two go back', { size: 17, anchor: 'middle' })
+  );
+}
+
+/** Two rows of block letters, one color each: a dark one, and one that reads on the dark page. */
+const LETTER_ROWS = [
+  [20, '#3f3f46'],
+  [120, '#6b8fc9'],
+];
+function blockLetters() {
+  const row = (y, fill) =>
+    `<g fill="${fill}" transform="translate(20,${y})">` +
+    // D O T V M, 70 high; the stroke of the O is 24 wide.
+    `<path fill-rule="evenodd" d="M0,0 h30 q36,0 36,35 q0,35 -36,35 h-30 z M20,17 v36 h8 q18,0 18,-18 q0,-18 -18,-18 z"/>` +
+    `<path fill-rule="evenodd" d="M116,-2 a37,37 0 1 0 0.01,0 z M116,22 a13,13 0 1 1 -0.01,0 z"/>` +
+    `<path d="M162,0 h60 v18 h-20 v52 h-20 v-52 h-20 z"/>` +
+    `<path d="M226,0 h22 l16,46 l16,-46 h22 l-28,70 h-20 z"/>` +
+    `<path d="M312,0 h24 l16,38 l16,-38 h24 v70 h-19 v-40 l-14,32 h-14 l-14,-32 v40 h-19 z"/></g>`;
+  return LETTER_ROWS.map(([y, fill]) => row(y, fill)).join('');
+}
+
+/**
+ * Large colored boxes joined by a few dark arrows, all one connected piece.
+ * Hardly any of its edges are arrows, but on the dark page they are gone.
+ */
+function connectedBoxes() {
+  const box = (x, y, fill, label) =>
+    `<rect x="${x}" y="${y}" width="170" height="100" fill="${fill}" stroke="#111" stroke-width="3"/>` +
+    text(x + 85, y + 42, label, { size: 20, weight: 700, anchor: 'middle' }) +
+    text(x + 85, y + 68, 'reads and writes', { size: 14, anchor: 'middle' }) +
+    text(x + 85, y + 86, 'the same records', { size: 14, anchor: 'middle' });
+  return (
+    box(20, 30, '#fdba74', 'Editor') +
+    box(260, 30, '#86cdb0', 'Service') +
+    box(500, 30, '#a5b4fc', 'Store') +
+    box(260, 190, '#fca5a5', 'Backup') +
+    `<path d="M190,80 H260 M430,80 H500 M345,130 V190" stroke="#111" stroke-width="3" fill="none"/>` +
+    text(20, 215, 'Who writes what', { size: 27, weight: 800 }) +
+    text(20, 245, 'The backup runs every night', { size: 17 }) +
+    text(460, 245, 'Nothing else has access', { size: 17 })
+  );
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const flow = svgDoc(640, 400, flowchart());
@@ -1707,6 +1836,20 @@ async function main() {
     ['canvas-dark-shapes.png', 580, 250, darkShapesOnCanvas()],
     ['canvas-gray-steps.png', 570, 150, grayStepsOnCanvas()],
     ['canvas-line-over-box.png', 600, 200, lineOverBoxes()],
+    [
+      'canvas-mascot.png',
+      460,
+      210,
+      bear(10, 10) + text(190, 130, 'Honeybear', { size: 48, weight: 800, fill: '#000' }),
+    ],
+    ['canvas-mascot-only.png', 170, 210, bear(10, 10)],
+    ['canvas-emblem.png', 340, 170, emblemWithWordmark()],
+    ['canvas-gradient-mark.png', 340, 145, gradientLinks()],
+    ['canvas-slate-red.png', 360, 120, slateAndRed()],
+    ['canvas-gray-ink.png', 440, 200, grayInk()],
+    ['canvas-card-icons.png', 460, 210, iconsOnCard()],
+    ['canvas-letters.png', 435, 210, blockLetters()],
+    ['canvas-connected-boxes.png', 690, 310, connectedBoxes()],
   ]) {
     await save(
       name,
@@ -1715,6 +1858,14 @@ async function main() {
         .toBuffer(),
     );
   }
+
+  // The same letters after lossy compression: many pixel values, one color each.
+  await save(
+    'canvas-letters.webp',
+    await render(svgDoc(435, 210, blockLetters()))
+      .webp({ quality: 45, alphaQuality: 60 })
+      .toBuffer(),
+  );
 
   // signals disagree
   await save(
@@ -1935,6 +2086,21 @@ async function main() {
       `<path d="M190,70 l50,-50 l50,50 l-50,30 z" fill="#31369e"/>` +
       words(120, 116, [60, 90, 70], 'fill="#1d2167"', 14),
   );
+  // The bear again. One rule paints its outlines and pupils and the text,
+  // another its fur and a line under the text that is no part of it.
+  await svgFile(
+    'svg-canvas-mascot.svg',
+    460,
+    210,
+    `<style>\n  .ink { fill: #000000; }\n  .fur { fill: #d2b48c; }\n</style>` +
+      bear(10, 10, 'class="ink"', 'class="fur"') +
+      `<g class="ink">` +
+      words(190, 60, [60, 90, 40], '', 26) +
+      words(190, 110, [40, 50, 120], '', 26) +
+      `</g><rect class="fur" x="190" y="160" width="250" height="8"/>`,
+  );
+  // A mark with gradients: its colors show nowhere as they are written.
+  await svgFile('svg-canvas-gradient-mark.svg', 340, 145, gradientLinks());
   console.log(`fixtures written to ${OUT}`);
 }
 

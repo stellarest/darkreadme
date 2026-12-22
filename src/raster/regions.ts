@@ -8,7 +8,9 @@
  *
  * - vivid light fills (chips, highlighter bars, colored boxes, logo marks)
  *   together with what they enclose;
- * - picture-like regions (photos, shaded clip art, mascots, thumbnails).
+ * - picture-like regions (photos, shaded clip art, mascots, thumbnails);
+ * - figures on a transparent canvas (`figures.ts`): whole pieces in several
+ *   tones that read on the dark page.
  *
  * The analysis works on the full-resolution pixels and produces a plan: which
  * pixels are frozen, and explicit output colors for the few pixels that need
@@ -28,6 +30,8 @@
 
 import type { BaseMapping } from '../color/base.js';
 import { relativeLuminance8 } from '../color/oklab.js';
+import { CANVAS } from './canvas.js';
+import { findFigures } from './figures.js';
 import { depthInside, distanceTo, labelComponents } from './morph.js';
 import type { RgbaImage } from './pixels.js';
 
@@ -188,6 +192,8 @@ export interface RegionStats {
   keptVivid: number;
   /** ...of which in picture-like regions. */
   keptPicture: number;
+  /** ...of which in figures on the transparent canvas. */
+  keptFigure: number;
   /** Picture-like regions found. */
   pictures: number;
   /** Pixels of pictures that do not separate cleanly from the ground. */
@@ -226,7 +232,7 @@ export interface RegionPlan {
   height: number;
   /** 1 where the output pixel must be the input pixel, untouched. */
   keep: Uint8Array;
-  /** What a kept pixel belongs to: 1 a vivid fill, 2 a picture; 0 elsewhere. */
+  /** What a kept pixel belongs to: 1 a vivid fill, 2 a picture, 3 a figure; 0 elsewhere. */
   kind: Uint8Array;
   /** Pixels with an explicit output color (fringe, shadows)... */
   overrideIndex: Int32Array;
@@ -251,6 +257,11 @@ export interface RegionOptions {
    * elements can be recolored one by one (SVG); a raster keeps its v2 rules.
    */
   canvasIslands?: boolean;
+  /**
+   * Keep the figures on a transparent canvas (`figures.ts`; default true), or
+   * these: what `findFigures` said about the image.
+   */
+  figures?: boolean | Uint8Array;
   /**
    * Development aid: when given, the analysis stores its intermediate masks
    * here by name (one byte per pixel), for tools that draw them.
@@ -944,7 +955,7 @@ export function analyzeRegions(
     );
   };
   // --- 4. Kept regions -------------------------------------------------------
-  // kind: 0 none, 1 vivid fill (and what it encloses), 2 picture.
+  // kind: 0 none, 1 vivid fill (and what it encloses), 2 picture, 3 figure.
   const kind = new Uint8Array(n);
   // 4a. Pictures: the whole solid object. A compact picture (a photo, a
   // thumbnail) also owns the light areas along its outline: white water at
@@ -1414,6 +1425,13 @@ export function analyzeRegions(
     }
   }
 
+  // --- 4e. Figures on the transparent canvas ----------------------------------
+  // Whole pieces, faint edges included. A photo stays a picture: it is kept
+  // either way, but the classifier wants to know about it.
+  const { figures: given = true } = options;
+  const figures = given === true ? findFigures(image, base.bg) : given === false ? null : given;
+  if (figures) for (let i = 0; i < n; i++) if (figures[i] && kind[i] !== 2) kind[i] = 3;
+
   // --- 5. Picture cleanliness ------------------------------------------------
   // A picture separates cleanly when it does not run off the image and its
   // outline is a clear step against the ground around it. A soft outline
@@ -1596,7 +1614,7 @@ export function analyzeRegions(
   const shadowTo = shadowOut[0] as number;
   for (let i = 0; i < n; i++) {
     const inside = depth[i] as number;
-    if (inside > REGION.fringe) {
+    if (inside > REGION.fringe || (figures && figures[i])) {
       keep[i] = 1;
       continue;
     }
@@ -1607,6 +1625,13 @@ export function analyzeRegions(
     }
     const outside = away[i] as number;
     if (inside === 0 && outside > REGION.fringe) continue;
+    if (figures && inside === 0 && figures[climbDown(i, away, width, height)]) {
+      // Around a figure is the canvas, with nothing to blend with. A pixel too
+      // faint to belong to any piece is the last of its edge.
+      const alpha = data[i * 4 + 3] as number;
+      if (alpha > 0 && alpha < CANVAS.alpha) keep[i] = 1;
+      continue;
+    }
     if (!visible[i]) {
       // A faint anti-aliasing pixel on the canvas next to a kept region keeps
       // the color of the region it belongs to.
@@ -1700,6 +1725,7 @@ export function analyzeRegions(
     kept: 0,
     keptVivid: 0,
     keptPicture: 0,
+    keptFigure: 0,
     pictures,
     uncleanPicture,
     ink: 0,
@@ -1730,7 +1756,8 @@ export function analyzeRegions(
     if (k) {
       stats.kept++;
       if (k === 1) stats.keptVivid++;
-      else stats.keptPicture++;
+      else if (k === 2) stats.keptPicture++;
+      else stats.keptFigure++;
       if (dim[i]) stats.keptDim++;
       continue;
     }

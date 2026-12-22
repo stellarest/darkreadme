@@ -69,6 +69,8 @@ export const THRESHOLDS = {
    * transparent canvas has to stay below it on a light page as well.
    */
   contrastLost: 0.03,
+  /** Share of the visible pixels that a variant has to change to be worth making. */
+  changed: 0.001,
   /**
    * Floating content with light areas: small separate pieces of ink (glyphs)
    * from which it is a diagram with text, not a mark or a mascot.
@@ -105,6 +107,11 @@ export function decide(m: ImageMetrics): Classification {
     const c = round(clamp01(confidence));
     if (c < CONFIDENCE_THRESHOLD)
       return skip('uncertain', c, `weak ${reason}${detail ? `: ${detail}` : ''}`);
+    // Figures on a transparent canvas are kept as they are. When the image is
+    // nothing else, the variant would be a copy of it.
+    if (m.changedShare !== undefined && m.changedShare < THRESHOLDS.changed) {
+      return skip('theme-neutral', 0.9, 'a figure that keeps its contrast on the dark page');
+    }
     // An SVG in which one color paints both a kept mark and content that
     // would change, and that could not be split per element: part of the mark
     // would change with the rest. Leaving the image alone is better.
@@ -345,7 +352,11 @@ export function decide(m: ImageMetrics): Classification {
       return skip(
         'theme-neutral',
         0.6 + 0.4 * (1 - ramp(dimLeft, 0, THRESHOLDS.dimNeutral)),
-        m.lightShare >= 0.5 ? 'light content on a transparent canvas' : undefined,
+        r && r.keptFigureShare >= 0.5
+          ? 'a figure that keeps its contrast on the dark page'
+          : m.lightShare >= 0.5
+            ? 'light content on a transparent canvas'
+            : undefined,
       );
     }
     return skip('uncertain', 0.5, 'transparent image with both dark and light or mid-tone content');

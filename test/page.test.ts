@@ -208,6 +208,7 @@ describe('decide, for content on a transparent canvas', () => {
     keptShare: 0,
     keptVividShare: 0,
     keptPictureShare: 0,
+    keptFigureShare: 0,
     pictures: 0,
     uncleanPictureShare: 0,
     paperShare: 0.04,

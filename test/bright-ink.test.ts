@@ -151,7 +151,7 @@ describe('the record of --bright-ink', () => {
     variantSha256: 'a'.repeat(64),
     settings,
     tool: '0.0.0',
-    engine: 'raster-selective-7',
+    engine: 'raster-selective-8',
   });
   const page = { bg: '#0d1117', fg: '#f0f6fc' };
 

@@ -442,7 +442,7 @@ describe('--write', () => {
     const manifestPath = join(repo, MANIFEST_FILE);
     writeFileSync(
       manifestPath,
-      readFileSync(manifestPath, 'utf8').replace('raster-selective-7', 'raster-selective-6'),
+      readFileSync(manifestPath, 'utf8').replace('raster-selective-8', 'raster-selective-7'),
     );
     const before = snapshot(repo);
     expect((await cli(repo, '--check')).code).toBe(0);
@@ -451,7 +451,7 @@ describe('--write', () => {
 
     const refreshed = await cli(repo, '--write', '--refresh');
     expect(refreshed.out).toMatch(/generate\s+docs\/flow\.dark\.png\s+\(--refresh\)/);
-    expect(manifestOf(repo).get('docs/flow.dark.png')?.engine).toBe('raster-selective-7');
+    expect(manifestOf(repo).get('docs/flow.dark.png')?.engine).toBe('raster-selective-8');
 
     const black = await cli(repo, '--write', '--bg', '#000000');
     expect(black.out).toMatch(
@@ -469,7 +469,7 @@ describe('--write', () => {
     const repo = makeRepo({ 'README.md': '![d](d.svg)\n', 'd.svg': '@svg-attributes.svg' });
     await cli(repo, '--write');
     expect(read(repo, 'd.dark.svg')).toContain('<svg');
-    expect(manifestOf(repo).get('d.dark.svg')?.engine).toBe('svg-selective-5');
+    expect(manifestOf(repo).get('d.dark.svg')?.engine).toBe('svg-selective-6');
   });
 
   it('refuses to work with a generation record it cannot read', async () => {

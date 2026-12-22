@@ -3,13 +3,18 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { createBaseMapping } from '../src/color/base.js';
-import { createCanvasTone } from '../src/color/canvas.js';
 import { relativeLuminance8 } from '../src/color/oklab.js';
 import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
 import { THRESHOLDS } from '../src/classify/decide.js';
 import { classifyImage } from '../src/classify/index.js';
 import { convertImage } from '../src/convert.js';
-import { hasCanvas, locateCanvasInk, ON_CANVAS, ON_PANEL } from '../src/raster/canvas.js';
+import {
+  createInkTones,
+  hasCanvas,
+  locateCanvasInk,
+  ON_CANVAS,
+  ON_PANEL,
+} from '../src/raster/canvas.js';
 import { measureContrastLoss, plannedPixels } from '../src/raster/guard.js';
 import { measureColorOrder, unorderedPixels } from '../src/raster/order.js';
 import { decodeRgba, type RgbaImage } from '../src/raster/pixels.js';
@@ -22,7 +27,6 @@ type Rgb = readonly [number, number, number];
 const WHITE: Rgb = [255, 255, 255];
 const t = createDarkTransform();
 const base = createBaseMapping();
-const tones = createCanvasTone(DEFAULT_BG, DEFAULT_FG)!;
 
 const contrast = (a: readonly number[], b: readonly number[]): number => {
   const la = relativeLuminance8(a[0]!, a[1]!, a[2]!);
@@ -228,10 +232,11 @@ describe('locateCanvasInk', () => {
       after.data.set(base.rgb8(before.data[p]!, before.data[p + 1]!, before.data[p + 2]!), p);
     return after;
   };
+  const ink = createInkTones(DEFAULT_BG, DEFAULT_FG, (c) => base.rgb8(c[0], c[1], c[2]), true)!;
   const BLACK: Rgb = [0, 0, 0];
   const PAPER: Rgb = [240, 240, 240];
   const where = (before: RgbaImage, x: number, y: number, keep?: Uint8Array) =>
-    locateCanvasInk(before, mapped(before), tones, true, keep).where[y * before.width + x];
+    locateCanvasInk(before, mapped(before), ink, keep).where[y * before.width + x];
 
   it('tells ink on the canvas, an outline and text in a box apart', () => {
     const scene = image(120, 60);

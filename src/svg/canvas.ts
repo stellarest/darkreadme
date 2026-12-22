@@ -21,9 +21,15 @@
  * to the panels.
  */
 
-import { createCanvasTone } from '../color/canvas.js';
 import type { Rgb8 } from '../color/transform.js';
-import { hasCanvas, locateCanvasInk, ON_CANVAS, ON_PANEL } from '../raster/canvas.js';
+import {
+  createInkTones,
+  hasCanvas,
+  locateCanvasInk,
+  ON_CANVAS,
+  ON_PANEL,
+  type InkOptions,
+} from '../raster/canvas.js';
 import { spread } from '../raster/guard.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { hex, marker, markerIndex, MARKER_RENDERING, renderLike } from './markers.js';
@@ -63,8 +69,8 @@ const counts = (part: number, whole: number) =>
   part >= SVG_CANVAS.minPixels && part >= whole * SVG_CANVAS.minShare;
 
 /**
- * Give the ink on the transparent canvas of a converted SVG the tone that
- * reads on both pages. Returns the conversion as it is when it has no canvas
+ * Give the ink on the transparent canvas of a converted SVG its tone.
+ * `normal` is what the engine makes of a color. Returns the conversion as it is when it has no canvas
  * or no such ink; `variant` is set whenever the result could be rendered.
  */
 export async function evenSvgInk(
@@ -72,27 +78,33 @@ export async function evenSvgInk(
   conversion: SvgConversion,
   bg: Rgb8,
   fg: Rgb8,
+  toneOf: (src: Rgb8) => Rgb8,
+  options: InkOptions = {},
 ): Promise<SvgConversion> {
   const { raster, paint } = conversion;
   if (!raster || !paint || !hasCanvas(raster.image)) return conversion;
-  const tones = createCanvasTone(bg, fg);
-  if (!tones) return conversion;
+  const keepsVivid = conversion.engine.engine === 'selective';
+  const tones = createInkTones(bg, fg, toneOf, keepsVivid, options);
+  if (!tones.canvas && !tones.readable) return conversion;
   const normal = conversion.variant ?? (await renderLike(conversion.svg, raster));
   if (!normal) return conversion;
   const { slots, painted, blended } = paint;
-  const keepsVivid = conversion.engine.engine === 'selective';
-  const ink = locateCanvasInk(raster.image, normal, tones, keepsVivid);
+  const ink = locateCanvasInk(raster.image, normal, tones);
   if (ink.pixels === 0) return { ...conversion, variant: normal };
 
   const n = ink.where.length;
   const { width, height } = normal;
-  /** The canvas tone of every slot that has one of its own. */
-  const toned = slots.map((slot, k) => {
+  /** The tones every slot may take on the canvas: as ink that reads, and as other ink. */
+  const own = slots.map((slot, k) => {
     const color = slot.used ? paint.colorOf(k) : null;
     if (!color) return null;
-    const tone = tones.rgb8(slot.rgb, color, keepsVivid);
-    return tone.join() === color.join() ? null : tone;
+    const even = tones.canvas ? tones.canvas.rgb8(slot.rgb, color, keepsVivid) : color;
+    const read = tones.readable ? tones.readable.rgb8(slot.rgb, even) : even;
+    const other = (tone: Rgb8) => (tone.join() === color.join() ? null : tone);
+    return { even: other(even), read: other(read) };
   });
+  /** The canvas tone of every slot that has one of its own. */
+  const toned = own.map((tone) => tone && tone.read);
 
   // What each of these slots paints: ink on the canvas, or ink on a panel.
   // The renderings are anti-aliased, the markers are not: one pixel of slack.
@@ -103,12 +115,14 @@ export async function evenSvgInk(
     1,
   );
   const canvasPixels = new Int32Array(slots.length);
+  const readPixels = new Int32Array(slots.length);
   const allPixels = new Int32Array(slots.length);
   const count = (slot: number, i: number) => {
     // An element whose original color was pinned is not ink.
-    if (!toned[slot] || sameColor(raster.image, normal, i, 0)) return;
+    if (!own[slot] || sameColor(raster.image, normal, i, 0)) return;
     allPixels[slot]!++;
     if (onCanvas[i]) canvasPixels[slot]!++;
+    if (ink.reads[i]) readPixels[slot]!++;
   };
   if (painted) for (let i = 0; i < n; i++) if ((painted[i] as number) >= 0) count(painted[i]!, i);
   for (const [slot, pixels] of blended ?? []) for (const i of pixels) count(slot, i);
@@ -116,9 +130,13 @@ export async function evenSvgInk(
   const shared = new Set<number>();
   let canvasSlots = 0;
   for (let k = 0; k < slots.length; k++) {
-    if (!toned[k]) continue;
     const all = allPixels[k] as number;
     const canvas = canvasPixels[k] as number;
+    // A box with text on it borders the canvas, but is not ink that reads.
+    const reads = readPixels[k] as number;
+    if (all > 0 && (reads === 0 || reads < canvas * SVG_CANVAS.minShare))
+      toned[k] = own[k]?.even ?? null;
+    if (!toned[k]) continue;
     if (all > 0 && !counts(canvas, all) && (counts(all - canvas, all) || canvas === 0)) {
       toned[k] = null;
       continue;

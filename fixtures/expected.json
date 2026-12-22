@@ -77,5 +77,17 @@
   "canvas-line-over-box.png": { "decision": "skip", "reason": "uncertain" },
   "svg-canvas-shared.svg": { "decision": "convert", "reason": "light-background" },
   "svg-canvas-translucent.svg": { "decision": "convert", "reason": "light-background" },
-  "svg-canvas-half-panel.svg": { "decision": "skip", "reason": "uncertain" }
+  "svg-canvas-half-panel.svg": { "decision": "skip", "reason": "uncertain" },
+  "canvas-mascot.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-mascot-only.png": { "decision": "skip", "reason": "theme-neutral" },
+  "canvas-emblem.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-gradient-mark.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-slate-red.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-gray-ink.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-card-icons.png": { "decision": "convert", "reason": "light-background" },
+  "canvas-letters.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-letters.webp": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-connected-boxes.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "svg-canvas-mascot.svg": { "decision": "convert", "reason": "dark-on-transparent" },
+  "svg-canvas-gradient-mark.svg": { "decision": "convert", "reason": "dark-on-transparent" }
 }

@@ -19,7 +19,7 @@ import {
   RASTER_OUTPUT_FORMATS,
   type ConversionOptions,
 } from '../raster/transform.js';
-import { showsPage, type CanvasInkMask } from '../raster/canvas.js';
+import { CANVAS, showsPage, type CanvasInkMask } from '../raster/canvas.js';
 import { convertSvgUnguarded, finishSvg } from '../svg/selective.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg } from '../svg/transform.js';
@@ -58,6 +58,8 @@ interface Variant {
   ignore?: Uint8Array;
   /** Ink on the transparent canvas, in the tone that reads on both pages. */
   canvasInk?: CanvasInkMask;
+  /** There are figures on the canvas, which stay as they are. */
+  figures: boolean;
   /** What the order guard found. */
   order: ColorOrder;
   /** The uniform color function made it, because the selective transform would scramble a scale. */
@@ -98,11 +100,29 @@ async function decideGuarded(
       lostShare: Math.round(loss.lostShare * 10000) / 10000,
     };
   };
+  if (after.figures) metrics.changedShare = changedShare(image, after.image);
   metrics.contrast = lossOn(DEFAULT_BG);
   // The variant may be shown on a light page all the same (SPEC 4.3). Unless
   // the page shows through somewhere, it looks the same there.
   if (!options.brightInk && showsPage(image)) metrics.lightPage = lossOn(LIGHT_PAGE);
   return decide(metrics);
+}
+
+/** Share of the visible pixels whose color differs between an image and its variant. */
+function changedShare(before: RgbaImage, after: RgbaImage): number {
+  let visible = 0;
+  let changed = 0;
+  for (let p = 0; p < before.data.length; p += 4) {
+    if ((before.data[p + 3] as number) < CANVAS.alpha) continue;
+    visible++;
+    if (
+      before.data[p] !== after.data[p] ||
+      before.data[p + 1] !== after.data[p + 1] ||
+      before.data[p + 2] !== after.data[p + 2]
+    )
+      changed++;
+  }
+  return visible > 0 ? changed / visible : 0;
 }
 
 /**
@@ -140,7 +160,7 @@ async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<Cla
   const transform = createDarkTransform();
   let conversion;
   try {
-    conversion = await convertSvgUnguarded(text, transform);
+    conversion = await convertSvgUnguarded(text, transform, options);
   } catch (error) {
     if (error instanceof SvgParseError) return unsupported('unreadable: malformed SVG', base);
     throw error;
@@ -185,6 +205,8 @@ async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<Cla
       order,
       uniform: uniform && conversion.engine.engine === 'selective',
       ...(plan && !uniform ? { ignore: keptNeighborhood(plan) } : {}),
+      ...(uniform && final.figures ? { ignore: final.figures } : {}),
+      figures: final.figures !== undefined || (plan?.stats.keptFigure ?? 0) > 0,
       ...(final.canvasInk ? { canvasInk: final.canvasInk } : {}),
     };
   });
@@ -235,7 +257,10 @@ export async function classifyImage(
   // Rasters go through the selective engine: its region analysis says what
   // would be kept and whether every picture separates cleanly.
   const mapping = createBaseMapping();
-  const plan = analyzeRegions(image, mapping, { lossy: isLossy(info) });
+  const plan = analyzeRegions(image, mapping, {
+    lossy: isLossy(info),
+    figures: options.figures ?? true,
+  });
   let after: RgbaImage | null = null;
   const metrics = readFloating(measure(image, plan), image, plan);
   const result = await decideGuarded(metrics, image, options, async () => {
@@ -248,6 +273,7 @@ export async function classifyImage(
       uniform,
       // The uniform function changes every pixel: nothing is exempt.
       ...(uniform ? {} : { ignore: plannedPixels(plan) }),
+      figures: plan.stats.keptFigure > 0,
       ...(converted.canvasInk ? { canvasInk: converted.canvasInk } : {}),
     };
   });

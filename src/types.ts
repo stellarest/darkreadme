@@ -84,6 +84,12 @@ export interface ImageMetrics {
   /** SVG only: the engine that would convert it. */
   svg?: SvgEngineMetrics;
   /**
+   * Share of the visible pixels that the dark variant changes. Measured only
+   * for images with a figure on a transparent canvas that would otherwise be
+   * converted.
+   */
+  changedShare?: number;
+  /**
    * The contrast guard: what the dark variant would lose. Measured only for
    * images that would otherwise be converted.
    */
@@ -160,10 +166,7 @@ export interface SvgEngineMetrics {
   sharedSlots?: number;
   /** ...and the elements whose original color was pinned to do so. */
   pinned?: number;
-  /**
-   * Ink on a transparent canvas: color slots that took the tone that reads on
-   * a light page too...
-   */
+  /** Ink on a transparent canvas: color slots that took the tone for it... */
   canvasSlots?: number;
   /** ...slots among them that also paint ink on a panel... */
   canvasShared?: number;
@@ -192,6 +195,8 @@ export interface RegionMetrics {
   keptVividShare: number;
   /** ...of which in picture-like regions. */
   keptPictureShare: number;
+  /** ...of which in figures on a transparent canvas. */
+  keptFigureShare: number;
   /** Picture-like regions found. */
   pictures: number;
   /** Pixels of pictures that do not separate cleanly from the ground. */
