@@ -164,6 +164,45 @@ Required properties:
 - The working space (encoded or linear sRGB, or a perceptual space for the
   lift) is chosen by evidence on the fixtures; clean text edges decide.
 
+**Ink on a transparent canvas.** The dark variant is not always shown on a dark
+page. `prefers-color-scheme` follows the operating system, while the page may
+have a theme of its own: a reader with a dark OS and a light GitHub theme gets
+the dark variant on a white page (seen in Safari and Chrome, §8), and so does
+the visitor of a documentation site that renders the README on white only. An
+opaque variant brings its own background and reads anywhere. On a transparent
+canvas the page shows through: ink turned to `--fg` is nearly white, and on a
+white page it is gone.
+
+So ink that stands directly on the transparent canvas takes a tone that reads
+on both pages:
+
+- On a white page it has a contrast of at least 3:1. On `--bg` it has at least
+  4.5:1 (with the default colors), as long as its normal dark tone reaches
+  that. Black lands on the lightest tone that still has 3:1 on white, which is
+  about 6:1 on the default `--bg`.
+- The tones stay in order. A tone that is already dark enough for a white page
+  is not changed; the lighter ones are compressed into the range between,
+  continuously and strictly monotonically.
+- Colored ink keeps its color. Its own color is lifted only as far as the new
+  tone asks for, instead of being washed toward gray: a brown trunk stays
+  brown, a navy wordmark stays blue.
+- *Standing on the canvas* is decided per connected piece of ink: one that
+  borders the transparent canvas. The outline of a box that touches the canvas
+  outside and the box inside counts as standing on the canvas. Ink that
+  borders only a panel the image brings (the text inside a light box, the text
+  of a window screenshot) keeps its normal tone, because its background comes
+  with it.
+- Only ink that the transform lightened is concerned. Kept regions and colors
+  that came out unchanged stay as they are, even when they are weak on white:
+  they are no weaker there than in the original.
+- In an SVG the decision is made per color occurrence, from the pixels it
+  paints, like the decision about kept regions. An occurrence that paints both
+  ink on the canvas and ink on a panel is split per element when that is safe;
+  otherwise it takes the canvas tone as a whole, and the contrast guard judges
+  the result.
+- `--bright-ink` turns this off for authors who know that their readers see
+  the variant on a dark page only.
+
 **Kept regions** (output identical to input, pixel for pixel). Some content
 must not change at all, including whatever sits on top of it:
 
@@ -212,6 +251,12 @@ with that reason. A reader must never be led to misread data.
 the original must still be readable. If edges that were strong in the original
 have collapsed in the result, the image is skipped with a reason instead of
 written.
+
+A variant with a transparent canvas is held to the same test on a white page
+as well (unless `--bright-ink` is given): what was clearly readable in the
+original on white must still be visible there. An outline may take on the tone
+of the box it surrounds; that is not a loss as long as the stroke itself shows
+against the page nearby.
 
 **Shadows.** A soft neutral gradient on the paper (a drop shadow) would turn
 into a glow. It is suppressed toward `--bg` instead.
@@ -333,6 +378,8 @@ darkreadme [paths...]     dry run (default): report, change nothing, exit 0
   --fg <color>            dark foreground color (default #f0f6fc)
   --no-rewrite            generate variants only, leave Markdown alone
   --allow-doxygen         also rewrite Markdown files that a Doxygen configuration reads
+  --bright-ink            on a transparent canvas, use the full foreground color
+                          even though it does not read on a light page
   --preview [file]        write the HTML preview
   --json                  machine-readable report
 ```
@@ -361,6 +408,12 @@ such as Prettier insert a blank line after a comment).
 ## 8. Platform behavior to verify on real GitHub before release
 
 - How `<picture>` behaves when the GitHub theme differs from the OS theme.
+  Checked on 2026-12-22 (signed in, macOS in dark mode, GitHub set to a light
+  theme, page reloaded): Safari and Chrome both show the dark variant on the
+  light page. The variant follows the OS, so it must be readable on both pages
+  (§4.3, "Ink on a transparent canvas"). The opposite case (light OS, dark
+  GitHub theme) is not checked; the original is expected to show, as it does
+  without darkreadme.
 - How the npm package page renders the rewritten README (npm has no dark
   theme; the light image must be what shows there). Verified with 0.1.0: npm
   keeps `<picture>` but wraps the `<img>` in a link, so the `<source>` is
