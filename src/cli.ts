@@ -33,8 +33,8 @@ Dark-mode versions of your README images, in one command. Without --write or
   --exclude <glob>        never convert matching images
   --bg <color>            dark background color (default #0d1117)
   --fg <color>            dark foreground color (default #f0f6fc)
-  --bright-ink            on a transparent canvas, use the full foreground color
-                          even though it does not read on a light page
+  --bright-ink            on a transparent canvas, give dark ink the full foreground
+                          color even though it does not read on a light page
   --preview [file]        write an HTML preview (default darkreadme-preview.html)
   --json                  machine-readable report
   -h, --help              show this help

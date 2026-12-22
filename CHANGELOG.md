@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.3 — Unreleased
+
+- Fixed: mascots, emblems and marks on a transparent canvas were recolored
+  like text, although they read on a dark page as they are: faces turned gray
+  and pupils white. A connected piece in several clearly different tones that
+  reads there is now kept whole, also when it shares a color with the text
+  next to it. An image that is nothing but such a figure is skipped as
+  `theme-neutral`. `--json` has its share as
+  `metrics.regions.keptFigureShare`.
+- Fixed: text and lines on a transparent canvas in a middle tone that already
+  read on a dark page came out darker than they were. Colored ink with 4.5:1
+  on the dark page that is clearly visible on white now keeps its color, and
+  gray ink stays at about 4.5:1, in the order of the grays.
+- Both hold with `--bright-ink`, too. With that option a variant is therefore
+  no longer always the one of 0.1.1.
+- Variants of images without transparent parts are the same as in 0.1.2, byte
+  for byte. The engine versions in `.darkreadme.json` are now
+  `raster-selective-8` and `svg-selective-6`. Variants made by earlier
+  versions are not stale and are not regenerated: run `--write --refresh` to
+  bring them up to date.
+
 ## 0.1.2 — 2026-12-22
 
 - Fixed: the dark variant of an image with a transparent canvas could not be

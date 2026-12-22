@@ -118,7 +118,7 @@ Markdown:
 | `--exclude <glob>` | Never convert matching images. Repeatable.                                                                                                              |
 | `--bg <color>`     | Dark background color. Default `#0d1117`, GitHub's dark page.                                                                                           |
 | `--fg <color>`     | Dark foreground (text) color. Default `#f0f6fc`.                                                                                                        |
-| `--bright-ink`     | On a transparent canvas, use the full foreground color even though it does not read on a light page. See [How it works](#how-it-works).                 |
+| `--bright-ink`     | On a transparent canvas, give dark ink the full foreground color even though it does not read on a light page. See [How it works](#how-it-works).       |
 | `--preview [file]` | Write an HTML page showing every image on a light and a dark page, original next to variant, with the reasons. Default file: `darkreadme-preview.html`. |
 | `--json`           | Print a machine-readable report.                                                                                                                        |
 | `-h`, `--help`     | Show the help.                                                                                                                                          |
@@ -287,8 +287,8 @@ jobs:
    pixels, transparency, lightness, how concentrated its palette is, and where
    it has texture (photos) versus flat fills with sharp edges (drawings). A
    region analysis finds what must not change: vivid fills with what they
-   enclose, photos and other picture-like regions. Transparency alone does
-   not mean that the content stands on the page: an image with a transparent
+   enclose, photos and other picture-like regions, and mascots and emblems on
+   a transparent canvas. Transparency alone does not mean that the content stands on the page: an image with a transparent
    canvas is also read as it would appear on the dark page. A black wordmark
    loses its contrast there and is converted. A dark terminal window with a
    shadow margin loses nothing, because its light text stands on its own dark
@@ -311,6 +311,14 @@ jobs:
    only ever see the variant on a dark page, `--bright-ink` gives this ink the
    full foreground color.
 
+   What already reads on the dark page must not come out worse. On a
+   transparent canvas, a drawing in several tones that reads there as it is (a
+   mascot, an emblem, a mark with a gradient) is kept whole, dark outlines and
+   pupils included; if it is all there is, the image is skipped as
+   `theme-neutral`. Text and lines in a color that has 4.5:1 on the dark page
+   and is clearly visible on white keep that color, and middle grays stay at
+   about 4.5:1. Both hold with `--bright-ink`, too.
+
 4. **Guard.** The variant is compared with the original: if edges that were
    strong in the original have collapsed, or the steps of a color scale are
    no longer in order, the image is skipped. A variant with transparent parts
@@ -332,6 +340,12 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
   middle tone that reads on both, which is less contrast on a dark page than
   the full foreground color would have. Vivid colors that are kept as they
   are can be as weak on white as they were in the original.
+- **A mascot or mark that is mostly dark is recolored.** On a transparent
+  canvas a drawing is kept whole only if it reads on the dark page as it is.
+  One with a body that is too dark there, or with dark limbs that would be
+  gone, is converted tone by tone like a diagram: it can be seen again, but a
+  face or a pair of eyes may look inverted. A mark made of separate pieces is
+  judged piece by piece. If you don't like the result, exclude the image.
 - **Remote images** (`https://…`, including badges) are skipped. Only files in
   the repository are converted.
 - **Animated** GIF, APNG and WebP are skipped.

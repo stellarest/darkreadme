@@ -74,11 +74,14 @@ Node.js 20 or newer. Everything runs from the repository root.
   `transform.ts` (the v1 dark-mode color function: SVG, and the raster
   `uniform` engine), `base.ts` (the v2 base color mapping of the selective
   raster engine), `canvas.ts` (the tone of ink on a transparent canvas, which
-  reads on the dark page and on a white one), `css.ts` (CSS color parsing and
-  formatting).
+  reads on the dark page and on a white one), `readable.ts` (ink on a
+  transparent canvas that reads on the dark page as it is: colors stay, grays
+  do not fall below about 4.5:1), `css.ts` (CSS color parsing and formatting).
 - `src/raster/` — `probe.ts` (format, size, animation), `pixels.ts` (decode to
-  8-bit sRGB RGBA), `regions.ts` (region analysis: kept vivid fills and
-  pictures, shadows, the plan of what to keep and override), `morph.ts`
+  8-bit sRGB RGBA), `regions.ts` (region analysis: kept vivid fills, pictures
+  and figures, shadows, the plan of what to keep and override), `figures.ts`
+  (which connected pieces on a transparent canvas are figures that read on the
+  dark page as they are: mascots, emblems, marks), `morph.ts`
   (distance transforms and component labeling), `transform.ts` (the selective
   and the uniform per-pixel transform, and re-encoding), `guard.ts` (the
   contrast guard: the share of strong text and line edges a variant loses, on
@@ -130,7 +133,9 @@ Node.js 20 or newer. Everything runs from the repository root.
   `page.test.ts` covers the reading on the dark page and the panels on a
   transparent canvas; `canvas-tone.test.ts`, `canvas.test.ts` and
   `svg-canvas.test.ts` cover the tone of ink on a transparent canvas as a
-  color function, in rasters and in SVGs, `bright-ink.test.ts` the option and
+  color function, in rasters and in SVGs, `readable-ink.test.ts` ink that
+  already reads and `figures.test.ts` the kept figures (each rule can be
+  switched off with the development options `readableInk` and `figures`), `bright-ink.test.ts` the option and
   its record; `repo.ts` makes the throwaway repositories). `fixtures/` — synthetic evaluation images,
   `expected.json`, the verdict every fixture must get, and `scales.json`, the
   sample points of the cells of the heatmap fixtures (written by the generator).
