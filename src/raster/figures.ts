@@ -258,16 +258,19 @@ export function findFigures(image: RgbaImage, darkPage: Rgb8): Uint8Array | null
       gap <= h * FIGURE.letterGap
     );
   };
+  const rows = new Map(figures.map((l) => [l, letters.filter((m) => m !== l && inRow(l, m))]));
+  // The colors of the pieces in those rows, counted in one go.
+  const wanted = new Uint8Array(count + 1);
+  for (const row of rows.values()) for (const m of row) wanted[m] = colors.has(m) ? 0 : 1;
+  for (const [l, of] of colorsOf(image, labels, wanted, page)) colors.set(l, of);
   // Dropping one letter may make its neighbor the odd one out.
   for (let before = -1; before !== figures.length;) {
     before = figures.length;
     const kept = new Set(figures);
     figures = figures.filter((l) => {
-      const row = letters.filter((m) => !kept.has(m) && inRow(l, m));
+      const row = (rows.get(l) as number[]).filter((m) => !kept.has(m));
       if (row.length === 0) return true;
-      const wanted = new Uint8Array(count + 1);
-      for (const m of row) wanted[m] = 1;
-      const others = [...colorsOf(image, labels, wanted, page).values()].flatMap((c) => c.tones);
+      const others = row.flatMap((m) => colors.get(m)?.tones ?? []);
       const alike = tones(l).reduce((sum, t) => sum + (has(others, t) ? t.share : 0), 0);
       return alike < FIGURE.letterColors;
     });
