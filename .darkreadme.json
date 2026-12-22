@@ -10,7 +10,7 @@
         "fg": "#f0f6fc"
       },
       "tool": "0.1.1",
-      "engine": "raster-selective-6",
+      "engine": "raster-selective-7",
       "classified": {
         "reason": "light-background",
         "confidence": 1
@@ -25,7 +25,7 @@
         "fg": "#f0f6fc"
       },
       "tool": "0.1.1",
-      "engine": "raster-selective-6",
+      "engine": "raster-selective-7",
       "classified": {
         "reason": "light-background",
         "confidence": 1
@@ -34,13 +34,13 @@
     "docs/images/logo.dark.png": {
       "source": "docs/images/logo.png",
       "sourceSha256": "d41641e753d151c1509c6f40c1669e1293d85723f10a2e6403ca78d329f6f5d5",
-      "variantSha256": "2ee5063fed4cfbc79604d90c26201de157a71ec7892ec90a915923219536dca4",
+      "variantSha256": "cb0691a93cbc44042d390fd048b5804c72d1f860167d6a2f349e39f67716e505",
       "settings": {
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
       "tool": "0.1.1",
-      "engine": "raster-selective-6",
+      "engine": "raster-selective-7",
       "classified": {
         "reason": "dark-on-transparent",
         "confidence": 1
