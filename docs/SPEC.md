@@ -191,7 +191,12 @@ on both pages:
   outside and the box inside counts as standing on the canvas. Ink that
   borders only a panel the image brings (the text inside a light box, the text
   of a window screenshot) keeps its normal tone, because its background comes
-  with it.
+  with it. A pixel with an alpha below 26 (10%) is canvas, and a piece borders
+  it when more than 2% of its rim does.
+- Translucent ink gets the same color and keeps its alpha, so its real contrast
+  is lower. The check on the white page decides whether that is enough.
+- With a `--bg` that is too light for both conditions, 3:1 on white comes
+  first. With one so light that the range closes, the normal tones are kept.
 - Only ink that the transform lightened is concerned. Kept regions and colors
   that came out unchanged stay as they are, even when they are weak on white:
   they are no weaker there than in the original.
@@ -255,8 +260,9 @@ written.
 A variant with a transparent canvas is held to the same test on a white page
 as well (unless `--bright-ink` is given): what was clearly readable in the
 original on white must still be visible there. An outline may take on the tone
-of the box it surrounds; that is not a loss as long as the stroke itself shows
-against the page nearby.
+of the box it surrounds; that is not a loss when the page lies straight across
+the stroke and the stroke shows against it. A line that disappears where it
+crosses a box is a loss, also when the box is a kept region.
 
 **Shadows.** A soft neutral gradient on the paper (a drop shadow) would turn
 into a glow. It is suppressed toward `--bg` instead.
