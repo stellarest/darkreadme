@@ -4,6 +4,8 @@ export { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from './color/transform.j
 export type { DarkOptions, DarkTransform, Rgb8 } from './color/transform.js';
 export { createBaseMapping } from './color/base.js';
 export type { BaseMapping } from './color/base.js';
+export { createCanvasTone } from './color/canvas.js';
+export type { CanvasTone } from './color/canvas.js';
 export { parseCssColor, parseOpaqueColor } from './color/css.js';
 export { classifyImage } from './classify/index.js';
 export { rasterizeSvg } from './svg/render.js';
@@ -17,7 +19,7 @@ export {
   transformPixelsSelective,
   UnsupportedImageError,
 } from './raster/transform.js';
-export type { RasterOptions } from './raster/transform.js';
+export type { ConversionOptions, RasterOptions } from './raster/transform.js';
 export { analyzeRegions, REGION } from './raster/regions.js';
 export type { RegionPlan, RegionStats } from './raster/regions.js';
 export { decodeRgba } from './raster/pixels.js';

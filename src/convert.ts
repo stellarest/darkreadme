@@ -30,17 +30,17 @@ export const MIME_TYPES: Record<string, string> = {
 export async function convertImage(
   input: Buffer,
   transform: DarkTransform,
-  raster: RasterOptions = {},
+  options: RasterOptions = {},
 ): Promise<ConvertedImage> {
   if (looksLikeSvg(input.subarray(0, 4096).toString('utf8'))) {
     const source = input.toString('utf8');
     // `uniform` asks for the v1 color function, for SVG as for rasters.
     const svg =
-      raster.engine === 'uniform'
+      options.engine === 'uniform'
         ? transformSvg(source, transform).svg
-        : (await convertSvg(source, transform)).svg;
+        : (await convertSvg(source, transform, options)).svg;
     return { data: Buffer.from(svg, 'utf8'), format: 'svg' };
   }
-  const out = await transformRaster(input, transform, raster);
+  const out = await transformRaster(input, transform, options);
   return { data: out.data, format: out.format };
 }

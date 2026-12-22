@@ -89,6 +89,12 @@ export interface ImageMetrics {
    */
   contrast?: ContrastMetrics;
   /**
+   * The contrast guard on a light page. Measured only for images with a
+   * transparent canvas that would otherwise be converted, and not with
+   * `--bright-ink`.
+   */
+  lightPage?: ContrastMetrics;
+  /**
    * The order guard: the color scales of the image and whether the dark
    * variant shows their tones in order. Measured only for images that would
    * otherwise be converted.
@@ -154,6 +160,15 @@ export interface SvgEngineMetrics {
   sharedSlots?: number;
   /** ...and the elements whose original color was pinned to do so. */
   pinned?: number;
+  /**
+   * Ink on a transparent canvas: color slots that took the tone that reads on
+   * a light page too...
+   */
+  canvasSlots?: number;
+  /** ...slots among them that also paint ink on a panel... */
+  canvasShared?: number;
+  /** ...and the elements on a panel whose normal tone was pinned to split them. */
+  canvasPinned?: number;
   /**
    * Why the result must not be used unasked: a color is shared by kept and
    * changed content and could not be split per element. The image is skipped.

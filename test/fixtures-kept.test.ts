@@ -4,15 +4,18 @@
 import { describe, expect, it } from 'vitest';
 import { createDarkTransform, DEFAULT_BG, srgbToLinear } from '../src/color/transform.js';
 import { decodeRgba, type RgbaImage } from '../src/raster/pixels.js';
-import { transformRaster } from '../src/raster/transform.js';
+import { transformRaster, type ConversionOptions } from '../src/raster/transform.js';
 import { fixture } from './helpers.js';
 
 type Box = readonly [x: number, y: number, w: number, h: number];
 type Rgb = readonly [number, number, number];
 
-async function convert(name: string): Promise<{ before: RgbaImage; after: RgbaImage }> {
+async function convert(
+  name: string,
+  options: ConversionOptions = {},
+): Promise<{ before: RgbaImage; after: RgbaImage }> {
   const bytes = await fixture(name);
-  const result = await transformRaster(bytes, createDarkTransform());
+  const result = await transformRaster(bytes, createDarkTransform(), options);
   const before = await decodeRgba(bytes);
   const after = await decodeRgba(result.data);
   expect([after.width, after.height]).toEqual([before.width, before.height]);
@@ -53,17 +56,27 @@ const contrast = (a: Rgb | readonly number[], b: Rgb | readonly number[]): numbe
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 };
 
-/** The pixel of the box that is darkest (or lightest) in the image. */
+/** The opaque pixel of the box that is darkest (or lightest) in the image. */
 function extreme(image: RgbaImage, [x, y, w, h]: Box, darkest: boolean): readonly number[] {
-  let best: readonly number[] = at(image, x, y);
+  let best: readonly number[] | undefined;
   for (let yy = y; yy < y + h; yy++) {
     for (let xx = x; xx < x + w; xx++) {
       const c = at(image, xx, yy);
       if (c[3] < 255) continue;
-      if (darkest ? luminance(c) < luminance(best) : luminance(c) > luminance(best)) best = c;
+      if (!best || (darkest ? luminance(c) < luminance(best) : luminance(c) > luminance(best)))
+        best = c;
     }
   }
+  if (!best) throw new Error('no opaque pixel in the box');
   return best;
+}
+
+const WHITE: Rgb = [255, 255, 255];
+
+/** Ink on a transparent canvas reads on the dark page and on a white one. */
+function expectReadsOnBothPages(color: readonly number[]): void {
+  expect(contrast(color, DEFAULT_BG)).toBeGreaterThan(4.5);
+  expect(contrast(color, WHITE)).toBeGreaterThanOrEqual(3);
 }
 
 describe('kept regions in the fixtures', () => {
@@ -82,7 +95,7 @@ describe('kept regions in the fixtures', () => {
     },
   );
 
-  it('diagram-boxes-transparent.png: boxes identical, connectors and loose text light', async () => {
+  it('diagram-boxes-transparent.png: boxes identical, connectors and loose text read on both pages', async () => {
     const { before, after } = await convert('diagram-boxes-transparent.png');
     // The four vivid boxes.
     const boxes: Box[] = [
@@ -106,9 +119,12 @@ describe('kept regions in the fixtures', () => {
       [325, 180],
     ] as const) {
       expect(at(before, x, y)).toEqual([0, 0, 0, 255]);
-      expect(contrast(at(after, x, y), DEFAULT_BG)).toBeGreaterThan(7);
+      expectReadsOnBothPages(at(after, x, y));
       expect(at(after, x, y)[3]).toBe(255);
     }
+    // With --bright-ink they take the full foreground color.
+    const bright = await convert('diagram-boxes-transparent.png', { brightInk: true });
+    expect(contrast(at(bright.after, 220, 102), DEFAULT_BG)).toBeGreaterThan(7);
     // The transparent canvas stays transparent.
     expect(at(after, 620, 340)[3]).toBe(0);
     // Alpha is never written.
@@ -116,15 +132,20 @@ describe('kept regions in the fixtures', () => {
       if (before.data[p] !== after.data[p]) throw new Error(`alpha changed at ${(p - 3) / 4}`);
   });
 
-  it('logo-mark-transparent.png: the mark and its white faces identical, the wordmark light', async () => {
+  it('logo-mark-transparent.png: the mark and its white faces identical, the wordmark reads on both pages', async () => {
     const { before, after } = await convert('logo-mark-transparent.png');
     // The mark is 16,14 80x80 with rx 16; this box holds both white faces.
     expect(changed(before, after, [24, 22, 64, 64])).toBe(0);
     expect(at(after, 43, 54).slice(0, 3)).toEqual([255, 255, 255]);
     const word: Box = [116, 30, 170, 50];
     expect(luminance(extreme(before, word, true))).toBeLessThan(0.05);
-    expect(contrast(extreme(after, word, false), DEFAULT_BG)).toBeGreaterThan(7);
-    expect(luminance(extreme(after, word, true))).toBeGreaterThan(0.5);
+    // The lightest and the darkest pixel of the wordmark.
+    expectReadsOnBothPages(extreme(after, word, false));
+    expectReadsOnBothPages(extreme(after, word, true));
+    const bright = await convert('logo-mark-transparent.png', { brightInk: true });
+    expect(changed(before, bright.after, [24, 22, 64, 64])).toBe(0);
+    expect(contrast(extreme(bright.after, word, false), DEFAULT_BG)).toBeGreaterThan(7);
+    expect(luminance(extreme(bright.after, word, true))).toBeGreaterThan(0.5);
   });
 
   it('figure-photo.png: the whole photo is identical, the caption is light', async () => {

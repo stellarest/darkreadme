@@ -4,7 +4,7 @@
  */
 
 import { createBaseMapping } from '../color/base.js';
-import { createDarkTransform, DEFAULT_BG } from '../color/transform.js';
+import { createDarkTransform, DEFAULT_BG, type Rgb8 } from '../color/transform.js';
 import { measureContrastLoss, plannedPixels } from '../raster/guard.js';
 import { readOnDarkPage } from '../raster/page.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
@@ -17,8 +17,10 @@ import {
   encodeRaster,
   LIGHT_PAGE,
   RASTER_OUTPUT_FORMATS,
+  type ConversionOptions,
 } from '../raster/transform.js';
-import { convertSvgUnguarded, guardSvgOrder } from '../svg/selective.js';
+import { showsPage, type CanvasInkMask } from '../raster/canvas.js';
+import { convertSvgUnguarded, finishSvg } from '../svg/selective.js';
 import { SvgParseError } from '../svg/tokenize.js';
 import { looksLikeSvg } from '../svg/transform.js';
 import type { Classification, ImageMetrics } from '../types.js';
@@ -44,7 +46,7 @@ export interface ClassifiedImage extends Classification {
   variant?: { data: Buffer; format: string };
 }
 
-export interface ClassifyOptions {
+export interface ClassifyOptions extends ConversionOptions {
   /** Return the encoded dark variant of an image that converts. */
   variant?: boolean;
 }
@@ -54,6 +56,8 @@ interface Variant {
   image: RgbaImage;
   /** The pixels the contrast guard has no business with. */
   ignore?: Uint8Array;
+  /** Ink on the transparent canvas, in the tone that reads on both pages. */
+  canvasInk?: CanvasInkMask;
   /** What the order guard found. */
   order: ColorOrder;
   /** The uniform color function made it, because the selective transform would scramble a scale. */
@@ -67,6 +71,7 @@ interface Variant {
 async function decideGuarded(
   metrics: ImageMetrics,
   image: RgbaImage,
+  options: ClassifyOptions,
   variant: () => Promise<Variant | null>,
 ): Promise<Classification> {
   const first = decide(metrics);
@@ -79,11 +84,24 @@ async function decideGuarded(
     scrambled: after.order.scrambled,
     ...(after.uniform ? { fallback: 'uniform' as const } : {}),
   };
-  const loss = measureContrastLoss(image, after.image, LIGHT_PAGE, DEFAULT_BG, after.ignore);
-  metrics.contrast = {
-    strongEdges: loss.strongEdges,
-    lostShare: Math.round(loss.lostShare * 10000) / 10000,
+  const lossOn = (page: Rgb8) => {
+    const loss = measureContrastLoss(
+      image,
+      after.image,
+      LIGHT_PAGE,
+      page,
+      after.ignore,
+      after.canvasInk,
+    );
+    return {
+      strongEdges: loss.strongEdges,
+      lostShare: Math.round(loss.lostShare * 10000) / 10000,
+    };
   };
+  metrics.contrast = lossOn(DEFAULT_BG);
+  // The variant may be shown on a light page all the same (SPEC 4.3). Unless
+  // the page shows through somewhere, it looks the same there.
+  if (!options.brightInk && showsPage(image)) metrics.lightPage = lossOn(LIGHT_PAGE);
   return decide(metrics);
 }
 
@@ -156,8 +174,8 @@ async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<Cla
   // The variant, as the guards leave it: the order guard may hand the image
   // to the uniform function.
   let final = conversion;
-  const result = await decideGuarded(metrics, raster.image, async () => {
-    final = await guardSvgOrder(text, transform, conversion);
+  const result = await decideGuarded(metrics, raster.image, options, async () => {
+    final = await finishSvg(text, transform, conversion, options);
     const { variant, order } = final;
     if (!variant || !order) return null;
     metrics.svg = final.engine;
@@ -167,6 +185,7 @@ async function classifySvg(input: Buffer, options: ClassifyOptions): Promise<Cla
       order,
       uniform: uniform && conversion.engine.engine === 'selective',
       ...(plan && !uniform ? { ignore: keptNeighborhood(plan) } : {}),
+      ...(final.canvasInk ? { canvasInk: final.canvasInk } : {}),
     };
   });
   return {
@@ -219,8 +238,8 @@ export async function classifyImage(
   const plan = analyzeRegions(image, mapping, { lossy: isLossy(info) });
   let after: RgbaImage | null = null;
   const metrics = readFloating(measure(image, plan), image, plan);
-  const result = await decideGuarded(metrics, image, async () => {
-    const converted = convertPixels(image, createDarkTransform(), mapping, plan);
+  const result = await decideGuarded(metrics, image, options, async () => {
+    const converted = convertPixels(image, createDarkTransform(), mapping, plan, options);
     after = converted.image;
     const uniform = converted.engine === 'uniform';
     return {
@@ -229,6 +248,7 @@ export async function classifyImage(
       uniform,
       // The uniform function changes every pixel: nothing is exempt.
       ...(uniform ? {} : { ignore: plannedPixels(plan) }),
+      ...(converted.canvasInk ? { canvasInk: converted.canvasInk } : {}),
     };
   });
   if (!options.variant || result.decision !== 'convert' || !after) return { ...result, ...base };

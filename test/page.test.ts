@@ -357,11 +357,11 @@ function lightShareOnDarkPage(image: RgbaImage): number {
 }
 
 /** What the image would become if it were converted regardless of the verdict. */
-async function forced(name: string): Promise<RgbaImage> {
+async function forced(name: string, brightInk = false): Promise<RgbaImage> {
   const image = await decodeRgba(await fixture(name));
   const mapping = createBaseMapping();
   const plan = analyzeRegions(image, mapping);
-  return convertPixels(image, createDarkTransform(), mapping, plan).image;
+  return convertPixels(image, createDarkTransform(), mapping, plan, { brightInk }).image;
 }
 
 /** What a reader of the dark page gets: the variant, or the image as it is. */
@@ -445,10 +445,11 @@ describe('panels on a transparent canvas (fixtures)', () => {
 
   it('never shows a light box where the image was dark on the dark page', async () => {
     // The measure: how much more of the image is light on the dark page than
-    // before. Converting a dark window anyway turns most of it light...
+    // before. Converting a dark window anyway turns most of it light. (With the
+    // full foreground color: the tone for ink on the canvas is not that light.)
     for (const name of ['window-dark-shadow.png', 'card-dark-padding.png']) {
       const before = await decodeRgba(await fixture(name));
-      const flipped = await forced(name);
+      const flipped = await forced(name, true);
       expect(
         lightShareOnDarkPage(flipped) - lightShareOnDarkPage(before),
         `${name}, forced`,

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createBaseMapping } from '../src/color/base.js';
 import { classifyImage } from '../src/classify/index.js';
 import { convertImage } from '../src/convert.js';
-import { createDarkTransform } from '../src/color/transform.js';
+import { createCanvasTone } from '../src/color/canvas.js';
+import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
 import type { RgbaImage } from '../src/raster/pixels.js';
 import { analyzeRegions } from '../src/raster/regions.js';
 import { decodeRgba } from '../src/raster/pixels.js';
@@ -12,6 +13,12 @@ import { fixtureText } from './helpers.js';
 
 const t = createDarkTransform();
 const base = createBaseMapping();
+const tones = createCanvasTone(DEFAULT_BG, DEFAULT_FG)!;
+/** What a color becomes as ink on a transparent canvas. */
+const canvasInk = (r: number, g: number, b: number) =>
+  tones.rgb8([r, g, b], base.rgb8(r, g, b), true);
+/** The implied black of the root: no pixel shows it, so it goes with the canvas. */
+const rootFill = '<svg fill="#8f949a" ';
 const hex = (rgb: readonly number[]) =>
   '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
 const svg = (body: string, size = 'width="480" height="160" viewBox="0 0 480 160"') =>
@@ -153,13 +160,17 @@ describe('convertSvg: selective', () => {
     const source = svg(MARK + bars(170, 40, 3, 'fill="#3a3a5c"'));
     const result = await convertSvg(source, t);
     expect(result.engine).toMatchObject({ engine: 'selective', keptSlots: 1, locatedShare: 1 });
-    const mapped = hex(base.rgb8(0x3a, 0x3a, 0x5c));
+    const mapped = hex(canvasInk(0x3a, 0x3a, 0x5c));
     // Nothing else changed, but for the default fill: no pixel shows it, so
-    // it is stated light on the root like any color that is not kept.
-    expect(result.svg).toBe(
-      source.replaceAll('#3a3a5c', mapped).replace('<svg ', `<svg fill="${hex(base.fg)}" `),
-    );
+    // it is stated on the root like any color that is not kept.
+    expect(result.svg).toBe(source.replaceAll('#3a3a5c', mapped).replace('<svg ', rootFill));
     expect(result.svg).toContain('fill="#ff5fa2"');
+    // --bright-ink: the wordmark takes its normal dark tone.
+    expect((await convertSvg(source, t, { brightInk: true })).svg).toBe(
+      source
+        .replaceAll('#3a3a5c', hex(base.rgb8(0x3a, 0x3a, 0x5c)))
+        .replace('<svg ', `<svg fill="${hex(base.fg)}" `),
+    );
   });
 
   it('keeps a light mark on the canvas whole, dark details included', async () => {
@@ -176,9 +187,7 @@ describe('convertSvg: selective', () => {
       keptSlots: 3,
     });
     expect(result.svg).toBe(
-      source
-        .replaceAll('#3f4652', hex(base.rgb8(0x3f, 0x46, 0x52)))
-        .replace('<svg ', `<svg fill="${hex(base.fg)}" `),
+      source.replaceAll('#3f4652', hex(canvasInk(0x3f, 0x46, 0x52))).replace('<svg ', rootFill),
     );
   });
 
@@ -199,14 +208,14 @@ describe('convertSvg: selective', () => {
       pinned: 2,
     });
     expect(result.engine.conflict).toBeUndefined();
-    // The rule turns light for the wordmark; the two eyes get the original
+    // The rule changes for the wordmark; the two eyes get the original
     // color pinned inline; nothing else changes.
-    const mapped = hex(base.rgb8(0x16, 0x16, 0x22));
+    const mapped = hex(canvasInk(0x16, 0x16, 0x22));
     expect(result.svg).toBe(
       source
         .replace('.d{fill:#161622}', `.d{fill:${mapped}}`)
         .replaceAll('<circle class="d"', '<circle style="fill:#161622" class="d"')
-        .replace('<svg ', `<svg fill="${hex(base.fg)}" `),
+        .replace('<svg ', rootFill),
     );
     // The proof is in the rendering: the whole face is what it was.
     const before = await decodeRgba(Buffer.from(source));
@@ -217,9 +226,9 @@ describe('convertSvg: selective', () => {
         expect(after.data.subarray(p, p + 4), `${x},${y}`).toEqual(before.data.subarray(p, p + 4));
       }
     }
-    // ...and the wordmark is light.
+    // ...and the wordmark has the tone for ink on the canvas.
     const p = (20 * before.width + 135) * 4;
-    expect([...after.data.subarray(p, p + 3)]).toEqual([...base.rgb8(0x16, 0x16, 0x22)]);
+    expect([...after.data.subarray(p, p + 3)]).toEqual(canvasInk(0x16, 0x16, 0x22));
 
     const verdict = await classifyImage(Buffer.from(source));
     expect(verdict).toMatchObject({ decision: 'convert', reason: 'dark-on-transparent' });
@@ -306,7 +315,7 @@ describe('convertSvg: selective', () => {
       keptSlots: 0,
     });
     expect(result.engine.conflict).toBeUndefined();
-    expect(result.svg).toContain(`.g{fill:${hex(base.rgb8(0x70, 0x70, 0x70))}}`);
+    expect(result.svg).toContain(`.g{fill:${hex(canvasInk(0x70, 0x70, 0x70))}}`);
     expect(result.svg).not.toContain('style=');
   });
 
@@ -367,7 +376,12 @@ describe('convertSvg: fallback to the uniform color function', () => {
     );
     const result = await convertSvg(source, t);
     expect(result.engine).toMatchObject({ engine: 'uniform', fallback: 'animated colors' });
-    expect(result.svg).toBe(uniform(source));
+    // The square stands on the canvas, and no slot could be located: they all
+    // take the canvas tone of what the uniform function makes of them.
+    expect(result.svg).toBe(
+      rewriteSvg(source, (rgb) => tones.rgb8(rgb, t.rgb8(rgb[0], rgb[1], rgb[2]), false)).svg,
+    );
+    expect((await convertSvg(source, t, { brightInk: true })).svg).toBe(uniform(source));
   });
 
   it('when the SVG cannot be rewritten safely, without rendering it', async () => {

@@ -19,16 +19,22 @@
  * When the slots cannot be located reliably the whole SVG goes through the
  * uniform (v1) color function instead: too much of the rendering shows no
  * marker (gradients, patterns, translucent layers), or colors are animated.
+ *
+ * Either way, what stands on a transparent canvas then takes a tone that
+ * reads on a white page too (`canvas.ts`).
  */
 
 import { createBaseMapping } from '../color/base.js';
 import type { DarkTransform } from '../color/transform.js';
+import type { CanvasInkMask } from '../raster/canvas.js';
 import { depthInside, distanceTo } from '../raster/morph.js';
 import { measureColorOrder, unorderedPixels, type ColorOrder } from '../raster/order.js';
 import { decodeRgba, type RgbaImage } from '../raster/pixels.js';
 import { analyzeRegions, type RegionPlan } from '../raster/regions.js';
-import { LIGHT_PAGE } from '../raster/transform.js';
+import { LIGHT_PAGE, type ConversionOptions } from '../raster/transform.js';
 import type { SvgEngineMetrics } from '../types.js';
+import { evenSvgInk, type SlotPaint } from './canvas.js';
+import { hex, marker, markerIndex, MARKER_RENDERING, renderLike } from './markers.js';
 import { rasterizeSvg, type SvgRaster } from './render.js';
 import { rewriteSvg, type SvgSlot, type SvgUnsafeReason } from './transform.js';
 
@@ -53,9 +59,6 @@ export const SVG_SELECTIVE = {
   probes: 8,
 } as const;
 
-/** Root attributes that make the renderer paint every marker color exactly. */
-const MARKER_RENDERING = { 'shape-rendering': 'crispEdges', 'text-rendering': 'optimizeSpeed' };
-
 /** What `engine.conflict` says when a shared color could not be split. */
 export const SHARED_COLOR_CONFLICT =
   'one color paints both a kept area and content that would change';
@@ -76,87 +79,105 @@ export interface SvgConversion {
   /**
    * The order guard: the color ramps of the rendering and whether `variant`
    * shows them in order. Present once the conversion went through
-   * `guardSvgOrder`, when both renderings could be made.
+   * `finishSvg`, when both renderings could be made.
    */
   order?: ColorOrder;
+  /** Which pixels each color slot paints, as far as it could be told. */
+  paint?: SlotPaint;
+  /**
+   * The pixels of `variant` that took the tone for ink on a transparent
+   * canvas; absent when there are none.
+   */
+  canvasInk?: CanvasInkMask;
 }
 
 /** Why the uniform function is used when the selective transform would fold a scale. */
 export const SCALE_FALLBACK = 'the selective transform would scramble a color scale';
 
-/** Marker color of a slot: unique for every slot, never black. */
-function marker(slot: number): [number, number, number] {
-  // Multiplying by an odd constant is a bijection on 24 bits.
-  const v = Math.imul(slot + 1, MARKER) & 0xffffff;
-  return [v >> 16, (v >> 8) & 255, v & 255];
-}
-const MARKER = 0x9e3779;
-/** The inverse of MARKER modulo 2^24: `(v * MARKER * MARKER_INVERSE) & 0xffffff === v`. */
-const MARKER_INVERSE = (() => {
-  // Newton iteration for the inverse of an odd number modulo a power of two.
-  let x = MARKER;
-  for (let k = 0; k < 5; k++) x = Math.imul(x, 2 - Math.imul(MARKER, x));
-  return x & 0xffffff;
-})();
-
 /**
  * Convert an SVG: selectively when the slot analysis is reliable, with the
- * uniform color function otherwise, and with the order guard (SPEC 4.3) on
- * the result. Throws SvgParseError for malformed markup; a rendering failure
- * is not an error (the uniform function needs no rendering).
+ * uniform color function otherwise, then `finishSvg`. Throws SvgParseError
+ * for malformed markup; a rendering failure is not an error (the uniform
+ * function needs no rendering).
  */
-export async function convertSvg(source: string, transform: DarkTransform): Promise<SvgConversion> {
-  return guardSvgOrder(source, transform, await convertSvgUnguarded(source, transform));
+export async function convertSvg(
+  source: string,
+  transform: DarkTransform,
+  options: ConversionOptions = {},
+): Promise<SvgConversion> {
+  return finishSvg(source, transform, await convertSvgUnguarded(source, transform), options);
 }
 
 /**
- * The order guard for a converted SVG. Renders the result and looks for the
- * color ramps of the original in it. When the selective transform would fold
- * one (part kept, part mapped) and the image holds no picture, the uniform
- * color function takes over, provided that it keeps the order. Otherwise the
- * conversion comes back as it was, with `order.scrambled` set, and the
- * classifier skips the image.
+ * The second half of the conversion, on the rendered result: ink on a
+ * transparent canvas gets the tone that reads on both pages (`canvas.ts`),
+ * then the order guard (SPEC 4.3) looks for the color ramps of the original.
+ * When the selective transform would fold one (part kept, part mapped) and
+ * the image holds no picture, the uniform color function takes over, provided
+ * that it keeps the order. Otherwise the conversion comes back with
+ * `order.scrambled` set, and the classifier skips the image.
  */
-export async function guardSvgOrder(
+export async function finishSvg(
   source: string,
   transform: DarkTransform,
   conversion: SvgConversion,
+  options: ConversionOptions = {},
 ): Promise<SvgConversion> {
   const { raster, plan } = conversion;
   if (!raster || conversion.themed || conversion.unsafe.length > 0) return conversion;
-  const variant = conversion.variant ?? (await renderLike(conversion.svg, raster));
-  if (!variant) return conversion;
-  const dark = transform.options.bg;
+  const { bg, fg } = transform.options;
+  const even = (made: SvgConversion) =>
+    options.brightInk ? made : evenSvgInk(source, made, bg, fg);
+  const evened = await even(conversion);
+  const variant = evened.variant ?? (await renderLike(evened.svg, raster));
+  if (!variant) return evened;
   const selective = conversion.engine.engine === 'selective' && plan !== undefined;
   const order = measureColorOrder(
     raster.image,
     variant,
     LIGHT_PAGE,
-    dark,
+    bg,
     selective ? unorderedPixels(plan) : undefined,
   );
-  const guarded = { ...conversion, variant, order };
+  const guarded = { ...evened, variant, order };
   if (!order.scrambled || !selective || plan.stats.pictures > 0) return guarded;
   const uniform = rewriteSvg(source, (rgb) => transform.rgb8(rgb[0], rgb[1], rgb[2]));
-  const inverted = await renderLike(uniform.svg, raster);
-  if (!inverted) return guarded;
-  const invertedOrder = measureColorOrder(raster.image, inverted, LIGHT_PAGE, dark);
-  if (invertedOrder.scrambled) return guarded;
-  return {
+  const inverted = await even({
     svg: uniform.svg,
     themed: false,
     unsafe: [],
     engine: { ...conversion.engine, engine: 'uniform', fallback: SCALE_FALLBACK },
     raster,
     plan,
-    variant: inverted,
-    order: invertedOrder,
-  };
+    ...(conversion.paint
+      ? { paint: uniformPaint(uniform.slots, transform, conversion.paint) }
+      : {}),
+  });
+  const invertedVariant = inverted.variant ?? (await renderLike(inverted.svg, raster));
+  if (!invertedVariant) return guarded;
+  const invertedOrder = measureColorOrder(raster.image, invertedVariant, LIGHT_PAGE, bg);
+  if (invertedOrder.scrambled) return guarded;
+  return { ...inverted, variant: invertedVariant, order: invertedOrder };
 }
 
+/** What the slots paint when every color goes through the uniform function. */
+const uniformPaint = (
+  slots: SvgSlot[],
+  transform: DarkTransform,
+  located: Pick<SlotPaint, 'painted' | 'blended'> = {},
+): SlotPaint => ({
+  slots,
+  ...(located.painted ? { painted: located.painted } : {}),
+  ...(located.blended ? { blended: located.blended } : {}),
+  colorOf: (k) => {
+    const [r, g, b] = (slots[k] as SvgSlot).rgb;
+    return transform.rgb8(r, g, b);
+  },
+});
+
 /**
- * `convertSvg` without the order guard: for callers that decide first whether
- * the image converts at all and run `guardSvgOrder` only then.
+ * The first half of `convertSvg`: for callers that decide first whether the
+ * image converts at all and run `finishSvg` only then.
  */
 export async function convertSvgUnguarded(
   source: string,
@@ -170,6 +191,7 @@ export async function convertSvgUnguarded(
     unsafe: uniform.unsafe,
     engine: { slots: used, ...extra.engine, engine: 'uniform', fallback: reason },
     ...(extra.raster ? { raster: extra.raster } : {}),
+    paint: uniformPaint(uniform.slots, transform, extra.paint),
   });
   if (uniform.themed) return fallback('adapts to the color scheme itself');
   if (uniform.unsafe.length > 0) return fallback('constructs that cannot be rewritten safely');
@@ -231,6 +253,7 @@ export async function convertSvgUnguarded(
     return fallback('colors could not be located in the rendering', {
       raster,
       engine: { engine: 'uniform', ...found },
+      paint: uniformPaint(uniform.slots, transform, { painted }),
     });
   }
 
@@ -320,9 +343,14 @@ export async function convertSvgUnguarded(
     slots.forEach((slot, k) => {
       if (slot.used && chosen.keep[k]) keptSlots++;
     });
+    const colorOf = (k: number) => {
+      if (chosen.keep[k]) return null;
+      const [r, g, b] = (slots[k] as SvgSlot).rgb;
+      return base.rgb8(r, g, b);
+    };
     const rewritten = rewriteSvg(
       source,
-      (rgb, slot) => (chosen.keep[slot] ? null : base.rgb8(rgb[0], rgb[1], rgb[2])),
+      (_rgb, slot) => colorOf(slot),
       pins ? { pin: (element) => pins.get(element) ?? null } : {},
     );
     return {
@@ -332,6 +360,7 @@ export async function convertSvgUnguarded(
       engine: { engine: 'selective', ...found, keptSlots, canvasIslands: islands, ...extra },
       raster,
       plan: chosen.plan,
+      paint: { slots, painted, blended, colorOf, ...(pins ? { pins } : {}) },
     };
   };
 
@@ -378,6 +407,7 @@ export async function convertSvgUnguarded(
   return fallback('a color paints both kept and mapped areas', {
     raster,
     engine: { engine: 'uniform', ...found, conflict: SHARED_COLOR_CONFLICT },
+    paint: uniformPaint(uniform.slots, transform, { painted, blended }),
   });
 }
 
@@ -392,21 +422,6 @@ interface Vote {
   shared: number[];
   /** Per slot: pixels well inside kept regions. */
   inKept: Int32Array;
-}
-
-const hex = (rgb: readonly [number, number, number]) =>
-  '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
-
-/** Render a rewritten SVG at the size of the analysis rendering, or null. */
-async function renderLike(svg: string, raster: SvgRaster): Promise<RgbaImage | null> {
-  try {
-    const image = await decodeRgba(Buffer.from(svg, 'utf8'), { density: raster.density });
-    return image.width === raster.image.width && image.height === raster.image.height
-      ? image
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Pixels well inside the kept regions that differ between two renderings. */
@@ -471,7 +486,6 @@ async function pinKeptElements(
   const n = painted.length;
   if (markers.width * markers.height !== n) return null;
 
-  const first = (v: number) => Math.imul(v, MARKER_INVERSE) & 0xffffff;
   /** Kept and mapped pixels of every (slot, element) pair, by key. */
   const pairs = new Map<number, { slot: number; element: number; kept: number; mapped: number }>();
   const stray = new Int32Array(slots.length);
@@ -480,13 +494,11 @@ async function pinKeptElements(
     if (slot < 0 || !shared.has(slot) || vote.side[i] === 0) continue;
     // Undo the marker: which element and property shows here.
     const v =
-      first(
-        ((markers.data[p] as number) << 16) |
-          ((markers.data[p + 1] as number) << 8) |
-          (markers.data[p + 2] as number),
-      ) -
-      1 -
-      slots.length;
+      markerIndex(
+        markers.data[p] as number,
+        markers.data[p + 1] as number,
+        markers.data[p + 2] as number,
+      ) - slots.length;
     const element = Math.floor(v / order.length);
     const property = order[v - element * order.length];
     if (

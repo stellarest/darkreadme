@@ -65,7 +65,8 @@ export const THRESHOLDS = {
   standaloneInk: 0.005,
   /**
    * Share of the strong edges of the original (text, lines) that the dark
-   * variant would not show, from which nothing is converted.
+   * variant would not show, from which nothing is converted. A variant with a
+   * transparent canvas has to stay below it on a light page as well.
    */
   contrastLost: 0.03,
   /**
@@ -127,6 +128,17 @@ export function decide(m: ImageMetrics): Classification {
         'uncertain',
         0.6 + 0.4 * ramp(lost, THRESHOLDS.contrastLost, 4 * THRESHOLDS.contrastLost),
         `would lose contrast: ${Math.round(lost * 100)}% of the text and line edges would not be visible`,
+      );
+    }
+    // The same test on a light page, where the variant of an image with a
+    // transparent canvas may be shown as well: GitHub picks it by the theme
+    // of the operating system, not by its own.
+    const gone = m.lightPage?.lostShare ?? 0;
+    if (gone >= THRESHOLDS.contrastLost) {
+      return skip(
+        'uncertain',
+        0.6 + 0.4 * ramp(gone, THRESHOLDS.contrastLost, 4 * THRESHOLDS.contrastLost),
+        `would not read on a light page: ${Math.round(gone * 100)}% of the text and line edges would not be visible there`,
       );
     }
     // A scale that the selective transform would fold was converted by

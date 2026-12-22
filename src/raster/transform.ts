@@ -5,7 +5,9 @@
 
 import sharp from 'sharp';
 import { createBaseMapping, type BaseMapping } from '../color/base.js';
+import { createCanvasTone } from '../color/canvas.js';
 import type { DarkTransform, Rgb8 } from '../color/transform.js';
+import { applyCanvasInk, hasCanvas, locateCanvasInk, type CanvasInkMask } from './canvas.js';
 import { measureColorOrder, unorderedPixels, type ColorOrder } from './order.js';
 import { decodeRgba, type RgbaImage } from './pixels.js';
 import { isLossy, probeRaster, type RasterInfo } from './probe.js';
@@ -112,30 +114,60 @@ export interface PixelConversion {
   engine: 'selective' | 'uniform';
   /** The color ramps of the input and whether `image` shows them in order. */
   order: ColorOrder;
+  /**
+   * The ink that stands on the transparent canvas and took the tone that
+   * reads on both pages; absent when there is none.
+   */
+  canvasInk?: CanvasInkMask;
+}
+
+/** What an author may ask of a conversion, raster or SVG. */
+export interface ConversionOptions {
+  /**
+   * `--bright-ink`: ink on a transparent canvas takes the full foreground
+   * color, although it does not read on a light page. Default false.
+   */
+  brightInk?: boolean;
 }
 
 /**
- * The dark variant of decoded pixels, with the order guard (SPEC 4.3): the
- * selective transform first; when it would fold a color scale (part kept,
- * part mapped) and the image holds no picture, the uniform color function,
- * provided that one keeps the order. Otherwise the selective result is
- * returned with `order.scrambled` set, and the classifier skips the image.
+ * The dark variant of decoded pixels. Ink on a transparent canvas gets the
+ * tone that reads on both pages (`canvas.ts`), whichever engine made it, and
+ * the order guard (SPEC 4.3) judges the result: the selective transform
+ * first; when it would fold a color scale (part kept, part mapped) and the
+ * image holds no picture, the uniform color function, provided that one keeps
+ * the order. Otherwise the selective result is returned with
+ * `order.scrambled` set, and the classifier skips the image.
  */
 export function convertPixels(
   before: RgbaImage,
   transform: DarkTransform,
   base: BaseMapping,
   plan: RegionPlan,
+  options: ConversionOptions = {},
 ): PixelConversion {
+  const tones = !options.brightInk && hasCanvas(before) ? createCanvasTone(base.bg, base.fg) : null;
+  /** Even out the ink on the canvas, in place; returns the pixels that changed. */
+  const even = (image: RgbaImage, engine: PixelConversion['engine']) => {
+    if (!tones) return {};
+    const selective = engine === 'selective';
+    const ink = locateCanvasInk(before, image, tones, selective, selective ? plan.keep : undefined);
+    if (ink.pixels === 0) return {};
+    return { canvasInk: applyCanvasInk(image, ink) };
+  };
+
   const image = { ...before, data: Buffer.from(before.data) };
   transformPixelsSelective(image, base, plan);
+  const evened = even(image, 'selective');
   const order = measureColorOrder(before, image, LIGHT_PAGE, base.bg, unorderedPixels(plan));
-  if (!order.scrambled || plan.stats.pictures > 0) return { image, engine: 'selective', order };
+  const selective: PixelConversion = { image, engine: 'selective', order, ...evened };
+  if (!order.scrambled || plan.stats.pictures > 0) return selective;
   const uniform = { ...before, data: Buffer.from(before.data) };
   transformPixels(uniform, transform);
+  const uniformEvened = even(uniform, 'uniform');
   const inverted = measureColorOrder(before, uniform, LIGHT_PAGE, base.bg);
-  if (inverted.scrambled) return { image, engine: 'selective', order };
-  return { image: uniform, engine: 'uniform', order: inverted };
+  if (inverted.scrambled) return selective;
+  return { image: uniform, engine: 'uniform', order: inverted, ...uniformEvened };
 }
 
 function countColors(data: Buffer, limit: number): number {
@@ -232,12 +264,13 @@ export async function encodeRaster(
   }
 }
 
-export interface RasterOptions {
+export interface RasterOptions extends ConversionOptions {
   /**
    * `selective` (default): the v2 engine, base mapping plus kept regions; it
    * falls back to the uniform function by itself when it would scramble a
    * color scale (see `convertPixels`).
-   * `uniform`: the v1 engine, every pixel through the v1 color function.
+   * `uniform`: the v1 engine, every pixel through the v1 color function and
+   * nothing else.
    */
   engine?: 'selective' | 'uniform';
   /** Selective engine: find and suppress shadows (default true). */
@@ -266,7 +299,7 @@ export async function transformRaster(
       shadows: options.shadows ?? true,
       lossy: isLossy(info),
     });
-    image = convertPixels(image, transform, base, plan).image;
+    image = convertPixels(image, transform, base, plan, options).image;
   }
   const data = await encodeRaster(image, info, input.length);
   return {
