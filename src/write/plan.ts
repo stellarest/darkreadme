@@ -32,7 +32,8 @@ import {
 
 /**
  * - `new`: no variant yet. `missing`: recorded, but the file is gone.
- * - `stale-source` / `stale-settings`: the source or `--bg`/`--fg` changed.
+ * - `stale-source` / `stale-settings`: the source or `--bg`/`--fg`/`--bright-ink`
+ *   changed.
  * - `refresh`: up to date, regenerated because of `--refresh`.
  * - `current`: up to date.
  * - `modified`: the variant was edited after darkreadme wrote it; left alone.
@@ -421,7 +422,7 @@ export function pendingChanges(plan: Plan): string[] {
     new: 'no dark variant yet',
     missing: 'dark variant recorded but missing',
     'stale-source': 'dark variant is stale: the source image changed',
-    'stale-settings': 'dark variant is stale: made with other --bg/--fg',
+    'stale-settings': 'dark variant is stale: made with other --bg/--fg/--bright-ink',
     refresh: 'dark variant would be regenerated (--refresh)',
   };
   for (const variant of plan.variants)

@@ -33,6 +33,8 @@ Dark-mode versions of your README images, in one command. Without --write or
   --exclude <glob>        never convert matching images
   --bg <color>            dark background color (default #0d1117)
   --fg <color>            dark foreground color (default #f0f6fc)
+  --bright-ink            on a transparent canvas, use the full foreground color
+                          even though it does not read on a light page
   --preview [file]        write an HTML preview (default darkreadme-preview.html)
   --json                  machine-readable report
   -h, --help              show this help
@@ -112,6 +114,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
         'no-rewrite': { type: 'boolean' },
         'allow-doxygen': { type: 'boolean' },
         refresh: { type: 'boolean' },
+        'bright-ink': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -153,6 +156,8 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     colors[name] = color;
   }
 
+  const brightInk = values['bright-ink'] ?? false;
+
   let execution: Execution;
   try {
     execution = await execute({
@@ -164,6 +169,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       rewrite: !values['no-rewrite'],
       allowDoxygen: values['allow-doxygen'] ?? false,
       refresh: values.refresh ?? false,
+      brightInk,
       colors,
       toolVersion: version(),
     });
@@ -180,13 +186,13 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
 
   io.stdout(
     values.json
-      ? formatJson(report, version(), settingsOf(colors), execution, mode)
+      ? formatJson(report, version(), settingsOf(colors, brightInk), execution, mode)
       : formatText(report, version(), mode) + formatChanges(execution, mode),
   );
 
   if (values.preview !== undefined) {
     const file = resolve(io.cwd, values.preview);
-    await writeFile(file, await renderPreview(report, createDarkTransform(colors)));
+    await writeFile(file, await renderPreview(report, createDarkTransform(colors), { brightInk }));
     io.stderr(`Preview written to ${file}\n`);
   }
   if (mode === 'write') return (execution.result?.errors.length ?? 0) > 0 ? 1 : 0;

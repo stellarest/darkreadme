@@ -59,8 +59,8 @@ export interface Execution {
 const hex = (rgb: readonly number[]) =>
   '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
 
-export function settingsOf(colors: { bg: Rgb8; fg: Rgb8 }): VariantSettings {
-  return { bg: hex(colors.bg), fg: hex(colors.fg) };
+export function settingsOf(colors: { bg: Rgb8; fg: Rgb8 }, brightInk = false): VariantSettings {
+  return { bg: hex(colors.bg), fg: hex(colors.fg), ...(brightInk ? { brightInk: true } : {}) };
 }
 
 /** The reasons the classifier itself gives for `convert`. */
@@ -74,15 +74,20 @@ const CLASSIFIER_REASONS: ReadonlySet<string> = new Set([
  * decision: the variant was generated on the classifier's own `convert`, by
  * the engine of this version, from exactly these source bytes, and it is
  * still on disk as it was written. Such an image would be classified
- * `convert` again; reading the record instead saves the analysis.
+ * `convert` again; reading the record instead saves the analysis. With
+ * `--bright-ink` the light page has no say in the decision, so a record made
+ * with the other setting does not count (the colors do not matter: the
+ * classifier always judges by the default ones).
  */
 async function recordedDecision(
   input: Buffer,
   variantPath: string,
   record: VariantRecord,
+  brightInk: boolean,
 ): Promise<ClassifiedImage | null> {
   const classified = record.classified;
   if (!classified || !CLASSIFIER_REASONS.has(classified.reason)) return null;
+  if (!record.settings.brightInk !== !brightInk) return null;
   if (record.sourceSha256 !== contentHash(input)) return null;
   const svg = looksLikeSvg(input.subarray(0, 4096).toString('utf8'));
   if (record.engine !== (svg ? ENGINE_VERSIONS.svg : ENGINE_VERSIONS.raster)) return null;
@@ -133,11 +138,13 @@ export async function execute(options: ExecuteOptions): Promise<Execution> {
     generated,
     recorded: async (path, input) => {
       const known = bySource.get(path.normalize('NFC'));
-      return known ? recordedDecision(input, known.variant, known.record) : null;
+      return known
+        ? recordedDecision(input, known.variant, known.record, options.brightInk ?? false)
+        : null;
     },
     ...(variants ? { variants } : {}),
   });
-  const settings = settingsOf(options.colors);
+  const settings = settingsOf(options.colors, options.brightInk);
   // Doxygen configurations, searched from the same root as the generation record.
   const doxygenConfigs = new DoxygenConfigs();
   const configs = new Map<string, readonly string[]>();
@@ -162,6 +169,7 @@ export async function execute(options: ExecuteOptions): Promise<Execution> {
       ? await applyPlan(plan, {
           cwd,
           transform: createDarkTransform(options.colors),
+          brightInk: options.brightInk ?? false,
           toolVersion: options.toolVersion,
           manifests,
           ...(variants ? { variants } : {}),

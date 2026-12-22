@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import type { DarkTransform } from './color/transform.js';
 import { convertImage, MIME_TYPES } from './convert.js';
+import type { ConversionOptions } from './raster/transform.js';
 import type { Report } from './run.js';
 
 const escapeHtml = (text: string) =>
@@ -18,7 +19,11 @@ const dataUri = (data: Buffer, format: string) =>
 const hex = (rgb: readonly number[]) =>
   '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
 
-export async function renderPreview(report: Report, transform: DarkTransform): Promise<string> {
+export async function renderPreview(
+  report: Report,
+  transform: DarkTransform,
+  options: ConversionOptions = {},
+): Promise<string> {
   const bg = hex(transform.options.bg);
   const fg = hex(transform.options.fg);
   const rows: string[] = [];
@@ -36,7 +41,7 @@ export async function renderPreview(report: Report, transform: DarkTransform): P
       original = `<img src="${dataUri(bytes, image.format)}" alt="">`;
       if (image.decision === 'convert') {
         try {
-          const out = await convertImage(bytes, transform);
+          const out = await convertImage(bytes, transform, options);
           variant = `<img src="${dataUri(out.data, out.format)}" alt="">`;
         } catch (error) {
           variant = `<div class="none">conversion failed: ${escapeHtml(String(error))}</div>`;

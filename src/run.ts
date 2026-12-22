@@ -31,6 +31,8 @@ export interface RunOptions {
   include: string[];
   /** Globs of images never to convert. */
   exclude: string[];
+  /** `--bright-ink`: ink on a transparent canvas need not read on a light page. */
+  brightInk?: boolean;
   /** Repository root for `/absolute` image paths. Default: nearest `.git` ancestor. */
   root?: string;
   /**
@@ -208,6 +210,7 @@ export async function run(options: RunOptions): Promise<Report & { unmatched: st
           if (known) return known;
           const { variant, ...result } = await classifyImage(input, {
             variant: options.variants !== undefined,
+            brightInk: options.brightInk ?? false,
           });
           if (variant)
             options.variants?.set(path, { ...variant, sourceSha256: contentHash(input) });

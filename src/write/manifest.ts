@@ -22,12 +22,17 @@ export const MANIFEST_FORMAT = 1;
  * decision as well: an image whose source and variant still match it is not
  * classified again.
  */
-export const ENGINE_VERSIONS = { raster: 'raster-selective-6', svg: 'svg-selective-4' } as const;
+export const ENGINE_VERSIONS = { raster: 'raster-selective-7', svg: 'svg-selective-5' } as const;
 
 export interface VariantSettings {
   /** Lowercase `#rrggbb`. */
   bg: string;
   fg: string;
+  /**
+   * Made with `--bright-ink`. Present only when it was: a record written
+   * without it, by any version, stands for the default.
+   */
+  brightInk?: true;
 }
 
 export interface VariantRecord {
@@ -98,11 +103,17 @@ function parseRecord(key: string, value: unknown): VariantRecord {
     !COLOR.test(settings.fg)
   )
     fail('"settings" must hold "bg" and "fg" as #rrggbb');
+  if (settings!.brightInk !== undefined && typeof settings!.brightInk !== 'boolean')
+    fail('"brightInk" must be true or false');
   const record: VariantRecord = {
     source: str('source'),
     sourceSha256: str('sourceSha256'),
     variantSha256: str('variantSha256'),
-    settings: { bg: settings!.bg as string, fg: settings!.fg as string },
+    settings: {
+      bg: settings!.bg as string,
+      fg: settings!.fg as string,
+      ...(settings!.brightInk ? { brightInk: true as const } : {}),
+    },
     tool: str('tool'),
     engine: str('engine'),
   };
@@ -173,7 +184,11 @@ export function serializeManifest(manifest: Manifest): string {
       source: r.source,
       sourceSha256: r.sourceSha256,
       variantSha256: r.variantSha256,
-      settings: { bg: r.settings.bg, fg: r.settings.fg },
+      settings: {
+        bg: r.settings.bg,
+        fg: r.settings.fg,
+        ...(r.settings.brightInk ? { brightInk: true as const } : {}),
+      },
       tool: r.tool,
       engine: r.engine,
       ...(r.classified
@@ -185,5 +200,5 @@ export function serializeManifest(manifest: Manifest): string {
 }
 
 export function sameSettings(a: VariantSettings, b: VariantSettings): boolean {
-  return a.bg === b.bg && a.fg === b.fg;
+  return a.bg === b.bg && a.fg === b.fg && !a.brightInk === !b.brightInk;
 }

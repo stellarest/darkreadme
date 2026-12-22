@@ -2,6 +2,7 @@
 
 import type { ImageReport, Report } from './run.js';
 import type { Execution, Mode } from './write/index.js';
+import type { VariantSettings } from './write/manifest.js';
 import type { DoxygenReaderReport, Plan, VariantStatus } from './write/plan.js';
 
 const HEADERS: Record<Mode, string> = {
@@ -45,7 +46,7 @@ const STATUS_TEXT: Record<VariantStatus, string> = {
   new: 'new',
   missing: 'recorded but missing',
   'stale-source': 'stale: the source image changed',
-  'stale-settings': 'stale: other --bg/--fg',
+  'stale-settings': 'stale: other --bg/--fg/--bright-ink',
   refresh: '--refresh',
   current: 'up to date',
   modified: 'edited after darkreadme wrote it; left alone',
@@ -215,7 +216,7 @@ export function formatChanges(execution: Execution, mode: Mode): string {
 export function formatJson(
   report: Report,
   version: string,
-  settings: { bg: string; fg: string },
+  settings: VariantSettings,
   execution?: Execution,
   mode: Mode = 'dry-run',
 ): string {

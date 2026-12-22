@@ -1,80 +1,27 @@
-import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import { main } from '../src/cli.js';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
 import { createDarkTransform, DEFAULT_BG, DEFAULT_FG } from '../src/color/transform.js';
 import { convertImage } from '../src/convert.js';
 import { findImageReferences } from '../src/discover/markdown.js';
 import { resolveSource } from '../src/discover/resolve.js';
 import { OutsideRepositoryError, resolveWriteTarget, writeFileAtomic } from '../src/write/fs.js';
 import { execute } from '../src/write/index.js';
-import { MANIFEST_FILE, parseManifest } from '../src/write/manifest.js';
+import { MANIFEST_FILE } from '../src/write/manifest.js';
 import { FIXTURES } from './helpers.js';
-
-const temp: string[] = [];
-afterAll(() => {
-  for (const dir of temp) rmSync(dir, { recursive: true, force: true });
-});
-
-/** A throwaway repository: `files` maps paths to fixture names (`@name`) or text. */
-function makeRepo(files: Record<string, string>): string {
-  const repo = mkdtempSync(join(tmpdir(), 'darkreadme-write-'));
-  temp.push(repo);
-  mkdirSync(join(repo, '.git'));
-  for (const [path, content] of Object.entries(files)) {
-    const target = join(repo, path);
-    mkdirSync(dirname(target), { recursive: true });
-    if (content.startsWith('@')) copyFileSync(join(FIXTURES, content.slice(1)), target);
-    else writeFileSync(target, content);
-  }
-  return repo;
-}
-
-async function cli(repo: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const code = await main(args, {
-    cwd: repo,
-    stdout: (t) => (out += t),
-    stderr: (t) => (err += t),
-  });
-  return { code, out, err };
-}
-
-/** Every file below `dir` (except .git) with the SHA-256 of its bytes. */
-function snapshot(dir: string, out = new Map<string, string>(), prefix = ''): Map<string, string> {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === '.git') continue;
-    const rel = prefix + entry.name;
-    if (entry.isDirectory()) snapshot(join(dir, entry.name), out, `${rel}/`);
-    else
-      out.set(
-        rel,
-        createHash('sha256')
-          .update(readFileSync(join(dir, entry.name)))
-          .digest('hex'),
-      );
-  }
-  return out;
-}
-
-const read = (repo: string, path: string) => readFileSync(join(repo, path), 'utf8');
-const manifestOf = (repo: string) => parseManifest(read(repo, MANIFEST_FILE)).variants;
+import { cli, makeRepo, manifestOf, read, snapshot, temp } from './repo.js';
 
 const README = `# Demo
 
@@ -495,7 +442,7 @@ describe('--write', () => {
     const manifestPath = join(repo, MANIFEST_FILE);
     writeFileSync(
       manifestPath,
-      readFileSync(manifestPath, 'utf8').replace('raster-selective-6', 'raster-selective-5'),
+      readFileSync(manifestPath, 'utf8').replace('raster-selective-7', 'raster-selective-6'),
     );
     const before = snapshot(repo);
     expect((await cli(repo, '--check')).code).toBe(0);
@@ -504,10 +451,12 @@ describe('--write', () => {
 
     const refreshed = await cli(repo, '--write', '--refresh');
     expect(refreshed.out).toMatch(/generate\s+docs\/flow\.dark\.png\s+\(--refresh\)/);
-    expect(manifestOf(repo).get('docs/flow.dark.png')?.engine).toBe('raster-selective-6');
+    expect(manifestOf(repo).get('docs/flow.dark.png')?.engine).toBe('raster-selective-7');
 
     const black = await cli(repo, '--write', '--bg', '#000000');
-    expect(black.out).toMatch(/generate\s+docs\/flow\.dark\.png\s+\(stale: other --bg\/--fg\)/);
+    expect(black.out).toMatch(
+      /generate\s+docs\/flow\.dark\.png\s+\(stale: other --bg\/--fg\/--bright-ink\)/,
+    );
     expect(manifestOf(repo).get('docs/flow.dark.png')?.settings).toEqual({
       bg: '#000000',
       fg: '#f0f6fc',
@@ -520,7 +469,7 @@ describe('--write', () => {
     const repo = makeRepo({ 'README.md': '![d](d.svg)\n', 'd.svg': '@svg-attributes.svg' });
     await cli(repo, '--write');
     expect(read(repo, 'd.dark.svg')).toContain('<svg');
-    expect(manifestOf(repo).get('d.dark.svg')?.engine).toBe('svg-selective-4');
+    expect(manifestOf(repo).get('d.dark.svg')?.engine).toBe('svg-selective-5');
   });
 
   it('refuses to work with a generation record it cannot read', async () => {

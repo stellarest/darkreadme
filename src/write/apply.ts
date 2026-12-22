@@ -26,13 +26,14 @@ import { rewriteMarkdown } from './rewrite.js';
 export interface ApplyContext {
   cwd: string;
   transform: DarkTransform;
+  brightInk?: boolean;
   toolVersion: string;
   /** Per repository root: the record (updated in place) and its text as read. */
   manifests: ReadonlyMap<string, { manifest: Manifest; text: string | null }>;
   /**
    * Variants the classification already made, by absolute source path. They
-   * were made with the default colors: pass them only when `transform` has
-   * those.
+   * were made with the default colors and the `brightInk` of this run: pass
+   * them only when `transform` has those colors.
    */
   variants?: ReadonlyMap<string, ClassifiedVariant>;
 }
@@ -67,7 +68,9 @@ export async function applyPlan(plan: Plan, context: ApplyContext): Promise<Appl
       const out =
         made && made.sourceSha256 === sourceSha256
           ? made
-          : await convertImage(input, context.transform);
+          : await convertImage(input, context.transform, {
+              brightInk: context.brightInk ?? false,
+            });
       await writeFileAtomic(variant.root, variant.variant, out.data);
       state.manifest.variants.set(variant.key, {
         source: variant.sourceKey,
