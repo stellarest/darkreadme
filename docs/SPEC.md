@@ -197,9 +197,17 @@ on both pages:
   is lower. The check on the white page decides whether that is enough.
 - With a `--bg` that is too light for both conditions, 3:1 on white comes
   first. With one so light that the range closes, the normal tones are kept.
-- Only ink that the transform lightened is concerned. Kept regions and colors
+- Only ink that the transform changed is concerned. Kept regions and colors
   that came out unchanged stay as they are, even when they are weak on white:
   they are no weaker there than in the original.
+- Ink that already reads on the dark page (4.5:1 on `--bg`) and is clearly
+  visible on white (about 2:1 or more) is not made darker by the inversion of
+  tones. Colored ink of this kind keeps its color: a slate-blue wordmark that
+  was fine on dark stays slate blue. Gray ink stays at about 4.5:1 or above
+  and keeps its place in the order of the grays. Fainter ink (light grid
+  lines, hairlines) is meant to be faint and is inverted as before. The
+  transition between the two is smooth, and the rule depends on the color
+  alone, so equal colors come out equal everywhere in the image.
 - In an SVG the decision is made per color occurrence, from the pixels it
   paints, like the decision about kept regions. An occurrence that paints both
   ink on the canvas and ink on a panel is split per element when that is safe;
@@ -217,6 +225,22 @@ must not change at all, including whatever sits on top of it:
    light text on a yellow chip.
 2. *Picture-like regions*: photos, shaded clip art, mascots, embedded
    thumbnails. A textured blob bounded by paper is kept whole.
+3. *Figures on a transparent canvas*: a mascot, an emblem, a mark in several
+   tones that stands on the canvas as one connected piece and already reads on
+   the dark page. Recoloring it tone by tone turns pupils white and faces
+   gray, while the original was fine. Such a piece is kept whole when all of
+   this holds:
+   - it has several clearly different tones. A letter in one color is not a
+     figure, also when compression noise or a slight gradient gives it many
+     pixel values;
+   - at least half of its area reads on the dark page as it is (3:1);
+   - no more than 10% of its readable edges vanish there. A dark outline
+     around a body that itself shows is not needed to read the figure;
+   - it is not mostly light: a light panel with content is a panel, not a
+     figure, and becomes a dark panel as before.
+
+   One letter of a word is never kept while its neighbors change. (An emblem
+   may share its color with the wordmark next to it and still be kept.)
 
 Rules for kept regions:
 
