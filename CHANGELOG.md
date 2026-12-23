@@ -4,27 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## 0.1.3 — Unreleased
+## 0.1.3 — 2026-12-23
 
 - Fixed: mascots, emblems and marks on a transparent canvas were recolored
   like text, although they read on a dark page as they are: faces turned gray
-  and pupils white. A connected piece in several clearly different tones that
-  reads there is now kept whole, also when it shares a color with the text
-  next to it. A box whose light ground reaches its rim (a flame graph, a
-  framed white panel with icons) is not a figure and becomes a dark panel as
-  before. An image that is nothing but a figure is skipped as `theme-neutral`.
-  `--json` has the share of figures as `metrics.regions.keptFigureShare`.
+  and pupils white. Such a figure, one connected piece in several clearly
+  different tones, is now kept whole, also when it shares a color with the
+  text next to it. Some logos that were skipped because of their mascot are
+  now converted, and only their text changes. An image that is nothing but a
+  figure is skipped as `theme-neutral`.
 - Fixed: text and lines on a transparent canvas in a middle tone that already
   read on a dark page came out darker than they were. Colored ink with 4.5:1
   on the dark page that is clearly visible on white now keeps its color, and
   gray ink stays at about 4.5:1, in the order of the grays.
-- Both hold with `--bright-ink`, too. With that option a variant is therefore
-  no longer always the one of 0.1.1.
+- A box with a light ground (a flame graph, a framed white panel with icons)
+  is not a figure. It still becomes a dark panel, as in 0.1.2.
+- Both fixes hold with `--bright-ink`, too. With that option a variant is
+  therefore no longer always the one of 0.1.1.
 - Variants of images without transparent parts are the same as in 0.1.2, byte
   for byte. The engine versions in `.darkreadme.json` are now
   `raster-selective-8` and `svg-selective-6`. Variants made by earlier
   versions are not stale and are not regenerated: run `--write --refresh` to
   bring them up to date.
+- After an upgrade, `--check` fails if this version converts an image that
+  the earlier one skipped; run `--write` once. An image that was converted
+  and is now skipped does not fail the check. It keeps its `<picture>` and
+  its dark variant, also with `--refresh`, and the report lists it under "No
+  longer converted". To show the original image again, remove the `<picture>`
+  and the `.dark` file by hand.
+- `--json` has the share of the image that is kept as figures as
+  `metrics.regions.keptFigureShare`.
 
 ## 0.1.2 — 2026-12-22
 
