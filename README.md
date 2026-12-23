@@ -315,9 +315,11 @@ jobs:
    transparent canvas, a drawing in several tones that reads there as it is (a
    mascot, an emblem, a mark with a gradient) is kept whole, dark outlines and
    pupils included; if it is all there is, the image is skipped as
-   `theme-neutral`. Text and lines in a color that has 4.5:1 on the dark page
-   and is clearly visible on white keep that color, and middle grays stay at
-   about 4.5:1. Both hold with `--bright-ink`, too.
+   `theme-neutral`. A box with a light ground (a flame graph, a framed white
+   panel with icons) is no such drawing and becomes a dark panel. Text and
+   lines in a color that has 4.5:1 on the dark page and is clearly visible on
+   white keep that color, and middle grays stay at about 4.5:1. Both hold with
+   `--bright-ink`, too.
 
 4. **Guard.** The variant is compared with the original: if edges that were
    strong in the original have collapsed, or the steps of a color scale are

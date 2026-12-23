@@ -81,7 +81,8 @@ Node.js 20 or newer. Everything runs from the repository root.
   8-bit sRGB RGBA), `regions.ts` (region analysis: kept vivid fills, pictures
   and figures, shadows, the plan of what to keep and override), `figures.ts`
   (which connected pieces on a transparent canvas are figures that read on the
-  dark page as they are: mascots, emblems, marks), `morph.ts`
+  dark page as they are: mascots, emblems, marks, but not light panels),
+  `morph.ts`
   (distance transforms and component labeling), `transform.ts` (the selective
   and the uniform per-pixel transform, and re-encoding), `guard.ts` (the
   contrast guard: the share of strong text and line edges a variant loses, on

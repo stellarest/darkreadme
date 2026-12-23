@@ -10,9 +10,10 @@ All notable changes to this project are documented here. The format follows
   like text, although they read on a dark page as they are: faces turned gray
   and pupils white. A connected piece in several clearly different tones that
   reads there is now kept whole, also when it shares a color with the text
-  next to it. An image that is nothing but such a figure is skipped as
-  `theme-neutral`. `--json` has its share as
-  `metrics.regions.keptFigureShare`.
+  next to it. A box whose light ground reaches its rim (a flame graph, a
+  framed white panel with icons) is not a figure and becomes a dark panel as
+  before. An image that is nothing but a figure is skipped as `theme-neutral`.
+  `--json` has the share of figures as `metrics.regions.keptFigureShare`.
 - Fixed: text and lines on a transparent canvas in a middle tone that already
   read on a dark page came out darker than they were. Colored ink with 4.5:1
   on the dark page that is clearly visible on white now keeps its color, and
