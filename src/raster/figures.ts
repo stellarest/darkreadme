@@ -13,7 +13,11 @@
  *   clearly apart. Compression noise, blurred edges and slight gradients give
  *   neither, so a letter has one tone;
  * - at least half of its area reads on the dark page;
- * - it is not mostly light: a light panel becomes a dark one;
+ * - it is not mostly light, and it is not a panel, which becomes a dark one: a
+ *   box whose light ground reaches its rim. The ground lies along at least two
+ *   sides of the box and goes on inside. The white belly of a mascot that is
+ *   cut off below reaches one side; the light outline of a sticker follows all
+ *   of them and has no inside;
  * - hardly any of its readable edges vanish there. The place of an edge counts
  *   as visible when something shows within a few pixels of it, more of them
  *   in a larger piece: a dark outline around a body that itself shows is not
@@ -48,6 +52,23 @@ export const FIGURE = {
   /** Smallest channel (0..255) from which a color is light, and the largest share of those. */
   light: 180,
   lightShare: 0.5,
+  /** A panel fills at least this share of its bounding box. */
+  panelBox: 0.9,
+  /**
+   * Smallest channel (0..255) of a color of its ground, which does not stand
+   * out on the light page either (`edge`). Lower than `light`: the ground may
+   * be a pale gradient.
+   */
+  ground: 160,
+  /** The ground lies along a side when it is within the reach of this share of its length. */
+  groundSide: 0.5,
+  /**
+   * What lies within this share of the shorter side from the bounding box may
+   * be a light outline; inside of that, the ground covers at least
+   * `groundShare` of the piece.
+   */
+  groundRim: 0.08,
+  groundShare: 0.1,
   /** Contrast from which an edge is readable on the light page... */
   edge: 1.8,
   /** ...and visible on the dark one, as a pixel is against the page itself. */
@@ -100,6 +121,13 @@ interface Tone {
   share: number;
   /** Does not read on the dark page. */
   dim: boolean;
+}
+/** The bounding box of a piece. */
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 interface Colors {
   tones: Tone[];
@@ -232,8 +260,16 @@ export function findFigures(image: RgbaImage, darkPage: Rgb8): Uint8Array | null
         (areas[d] as number) * FIGURE.diagramSize >= (areas[l] as number) &&
         tones(l).some((t) => t.dim && has(tones(d), t)),
     );
+  const box = (l: number): Box => {
+    const [x, y] = [minX[l] as number, minY[l] as number];
+    return { x, y, w: (maxX[l] as number) - x + 1, h: (maxY[l] as number) - y + 1 };
+  };
   let figures = several.filter(
-    (l) => (edges[l] as number) >= FIGURE.edges && !falls(l) && !partOfDiagram(l),
+    (l) =>
+      (edges[l] as number) >= FIGURE.edges &&
+      !falls(l) &&
+      !partOfDiagram(l) &&
+      !isPanel(image, onLight, labels, l, box(l), areas[l] as number, reach[l] as number),
   );
   if (figures.length === 0) return null;
   const letters = areas.reduce<number[]>((all, area, l) => {
@@ -281,6 +317,62 @@ export function findFigures(image: RgbaImage, darkPage: Rgb8): Uint8Array | null
   const mask = new Uint8Array(n);
   for (let i = 0; i < n; i++) mask[i] = kept[labels[i] as number] as number;
   return mask;
+}
+
+/**
+ * Is the piece `l` a panel: a box whose light ground reaches its rim? `onLight`
+ * is the luminance on the light page, `area` the number of pixels of the piece.
+ */
+function isPanel(
+  image: RgbaImage,
+  onLight: Float32Array,
+  labels: Int32Array,
+  l: number,
+  { x: x0, y: y0, w, h }: Box,
+  area: number,
+  reach: number,
+): boolean {
+  if (area < w * h * FIGURE.panelBox) return false;
+  const { data, width } = image;
+  const pale = new Uint8Array(w * h);
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i++) {
+      const from = (y0 + y) * width + x0 + x;
+      const p = from * 4;
+      if (
+        labels[from] === l &&
+        Math.min(data[p] as number, data[p + 1] as number, data[p + 2] as number) >=
+          FIGURE.ground &&
+        1.05 / (onLight[from] as number) < FIGURE.edge
+      )
+        pale[i] = 1;
+    }
+  }
+  const { labels: parts, count } = labelComponents(pale, w, h, 4);
+  // Where the ground lies along each side.
+  const [top, bottom] = [new Uint8Array(w), new Uint8Array(w)];
+  const [left, right] = [new Uint8Array(h), new Uint8Array(h)];
+  const reaches = new Uint8Array(count + 1);
+  const inside = new Int32Array(count + 1);
+  const rim = Math.min(w, h) * FIGURE.groundRim;
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i++) {
+      const part = parts[i] as number;
+      if (!part) continue;
+      const below = h - 1 - y;
+      const beside = w - 1 - x;
+      if (y <= reach) top[x] = reaches[part] = 1;
+      if (below <= reach) bottom[x] = reaches[part] = 1;
+      if (x <= reach) left[y] = reaches[part] = 1;
+      if (beside <= reach) right[y] = reaches[part] = 1;
+      if (Math.min(x, y, beside, below) >= rim) inside[part]!++;
+    }
+  }
+  const sides = [top, bottom, left, right].filter(
+    (side) => side.reduce((sum, v) => sum + v, 0) >= side.length * FIGURE.groundSide,
+  );
+  const ground = inside.reduce((sum, pixels, part) => sum + (reaches[part] ? pixels : 0), 0);
+  return sides.length >= 2 && ground >= area * FIGURE.groundShare;
 }
 
 /** Is `tone` one of `tones`, with a real share there and in its own piece? */

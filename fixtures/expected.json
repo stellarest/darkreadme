@@ -88,6 +88,10 @@
   "canvas-letters.png": { "decision": "convert", "reason": "dark-on-transparent" },
   "canvas-letters.webp": { "decision": "convert", "reason": "dark-on-transparent" },
   "canvas-connected-boxes.png": { "decision": "convert", "reason": "dark-on-transparent" },
+  "canvas-mark-on-paper.png": { "decision": "convert", "reason": "light-background" },
+  "canvas-framed-panels.png": { "decision": "convert", "reason": "light-background" },
+  "canvas-cut-off-mascot.png": { "decision": "convert", "reason": "dark-on-transparent" },
   "svg-canvas-mascot.svg": { "decision": "convert", "reason": "dark-on-transparent" },
-  "svg-canvas-gradient-mark.svg": { "decision": "convert", "reason": "dark-on-transparent" }
+  "svg-canvas-gradient-mark.svg": { "decision": "convert", "reason": "dark-on-transparent" },
+  "svg-canvas-flame-graph.svg": { "decision": "convert", "reason": "light-background" }
 }

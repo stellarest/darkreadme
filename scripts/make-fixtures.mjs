@@ -1478,6 +1478,137 @@ function connectedBoxes() {
   );
 }
 
+/**
+ * A flame graph: warm frames on a ground that fades from light gray to pale
+ * yellow. The ground ends two pixels above the bottom of the image, so the
+ * whole graph is one piece on a transparent canvas. Bars stand in for words.
+ */
+function flameGraph() {
+  const frames = [
+    // x, y (row), width, color, width of the label
+    [10, 0, 580, '#da3115', 40],
+    [10, 1, 580, '#d52826', 150],
+    [10, 2, 300, '#d6c02d', 190],
+    [312, 2, 278, '#e47e2a', 180],
+    [22, 3, 126, '#f01e14', 96],
+    [150, 3, 160, '#f5d92c', 104],
+    [314, 3, 276, '#e17f18', 210],
+    [22, 4, 22, '#e8300f', 0],
+    [314, 4, 112, '#eb5a1e', 90],
+    [428, 4, 160, '#efb027', 130],
+    [428, 5, 158, '#dfa52a', 120],
+    [430, 6, 156, '#d6b32d', 112],
+  ];
+  return (
+    `<defs><linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stop-color="#eeeeee"/><stop offset="95%" stop-color="#eeeeb0"/></linearGradient></defs>` +
+    `<rect width="600" height="164" fill="url(#ground)"/>` +
+    `<rect x="264" y="10" width="72" height="9" fill="#000000"/>` +
+    frames
+      .map(([x, row, w, fill, label]) => {
+        const y = 30 + row * 17;
+        const bar = label
+          ? `<rect x="${x + 4}" y="${y + 5}" width="${label}" height="6" fill="#000000"/>`
+          : '';
+        return `<rect x="${x}" y="${y}" width="${w}" height="16" fill="${fill}"/>${bar}`;
+      })
+      .join('')
+  );
+}
+
+/**
+ * A square mark cut from a page: an orange sheet that curls away from white
+ * paper with small print. The paper is less than a third of the mark and lies
+ * along two of its sides.
+ */
+function markOnPaper() {
+  // Lines of small print: x and y of a line, and the widths of its words.
+  const print = [
+    [26, 106, [6, 9, 5, 11]],
+    [30, 112, [8, 5, 12, 6, 7]],
+    [34, 118, [5, 10, 7, 9, 5]],
+    [34, 124, [11, 6, 5, 13, 6]],
+    [30, 130, [7, 12, 5, 8, 9, 6]],
+    [26, 136, [6, 8, 13, 5, 10, 7, 6]],
+    [26, 142, [12, 5, 7, 9, 6, 11, 5, 8]],
+  ];
+  return (
+    `<defs><linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb070"/><stop offset="1" stop-color="#d9570a"/></linearGradient></defs>` +
+    `<rect x="20" y="20" width="130" height="130" fill="#ffffff"/>` +
+    `<path d="M20,20 H150 V146 C120,140 100,128 98,98 C70,104 26,96 20,58 z" fill="url(#sheet)"/>` +
+    print
+      .flatMap(([x, y, words]) =>
+        words.map((w, i) => {
+          const before = words.slice(0, i).reduce((sum, v) => sum + v + 3, 0);
+          return `<rect x="${x + before}" y="${y}" width="${w}" height="3" fill="#7f1d1d"/>`;
+        }),
+      )
+      .join('') +
+    text(175, 88, 'Papercut', { size: 52, weight: 800 }) +
+    ['Cuts drawings out of a page and keeps', 'the paper, the print and the shadows']
+      .map((line, i) => text(177, 116 + i * 20, line, { size: 13 }))
+      .join('')
+  );
+}
+
+/**
+ * White panels with a thin colored frame and a tab. The large icons leave less
+ * than half of the two upper ones white.
+ */
+function framedPanels() {
+  const panel = (x, y, color, label, caption, icons) =>
+    `<path d="M${x},${y} h110 v18 h-110 z" fill="${color}"/>` +
+    `<rect x="${x + 1}" y="${y + 17}" width="198" height="80" fill="#ffffff" stroke="${color}" stroke-width="2"/>` +
+    text(x + 55, y + 13, label, { size: 12, weight: 700, fill: '#ffffff', anchor: 'middle' }) +
+    text(x, y + 114, caption, { size: 12 }) +
+    icons.map((icon, i) => icon(x + 36 + i * 64, y + 57)).join('');
+  const ring = (outer, inner) => (cx, cy) =>
+    `<circle cx="${cx}" cy="${cy}" r="29" fill="${outer}"/><circle cx="${cx}" cy="${cy}" r="12" fill="${inner}"/>`;
+  const tile = (outer, inner) => (cx, cy) =>
+    `<rect x="${cx - 27}" y="${cy - 27}" width="54" height="54" rx="8" fill="${outer}"/><path d="M${cx - 12},${cy + 12} L${cx},${cy - 14} L${cx + 12},${cy + 12} z" fill="${inner}"/>`;
+  return (
+    panel(20, 50, '#a16207', 'Browsers', 'Every version of the last five years', [
+      ring('#22a45a', '#2563eb'),
+      ring('#f97316', '#4338ca'),
+      ring('#0ea5e9', '#facc15'),
+    ]) +
+    panel(260, 50, '#1d4ed8', 'Servers', 'One binary without dependencies', [
+      tile('#16a34a', '#facc15'),
+      tile('#e11d48', '#fde68a'),
+      tile('#7c3aed', '#f9a8d4'),
+    ]) +
+    panel(20, 180, '#1d4ed8', 'Phones', 'Through the same web page', [
+      tile('#0d9488', '#fde047'),
+      ring('#ea580c', '#1e3a8a'),
+    ]) +
+    panel(260, 180, '#a16207', 'Desktops', 'As an application of its own', [
+      ring('#db2777', '#fbbf24'),
+    ]) +
+    text(20, 34, 'One build runs in all of these places', { size: 19, weight: 700 })
+  );
+}
+
+/**
+ * A pale blue animal that the lower edge of the picture cuts off, so its white
+ * belly ends at the rim, between two black brackets.
+ */
+function cutOffMascot() {
+  return (
+    `<path d="M70,176 V64 C70,34 86,18 112,18 H148 C174,18 190,34 190,64 V176 z" fill="#111111"/>` +
+    `<path d="M75,176 V64 C75,38 90,23 112,23 H148 C170,23 185,38 185,64 V176 z" fill="#a0c4d8"/>` +
+    `<path d="M90,176 V136 C90,108 106,98 130,98 C154,98 170,108 170,136 V176 z" fill="#e2edf2"/>` +
+    [104, 156]
+      .map(
+        (cx) =>
+          `<circle cx="${cx}" cy="58" r="21" fill="#111111"/><circle cx="${cx}" cy="58" r="17" fill="#ffffff"/><circle cx="${cx + 4}" cy="60" r="7" fill="#111111"/>`,
+      )
+      .join('') +
+    `<ellipse cx="130" cy="82" rx="11" ry="7" fill="#111111"/><rect x="124" y="88" width="12" height="9" fill="#ffffff"/>` +
+    `<path d="M44,24 C16,64 16,130 44,170" fill="none" stroke="#000000" stroke-width="13"/>` +
+    `<path d="M216,24 C244,64 244,130 216,170" fill="none" stroke="#000000" stroke-width="13"/>` +
+    `<path d="M276,97 h52 M302,71 v52" fill="none" stroke="#000000" stroke-width="13"/>`
+  );
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const flow = svgDoc(640, 400, flowchart());
@@ -1850,6 +1981,9 @@ async function main() {
     ['canvas-card-icons.png', 460, 210, iconsOnCard()],
     ['canvas-letters.png', 435, 210, blockLetters()],
     ['canvas-connected-boxes.png', 690, 310, connectedBoxes()],
+    ['canvas-mark-on-paper.png', 430, 170, markOnPaper()],
+    ['canvas-framed-panels.png', 480, 310, framedPanels()],
+    ['canvas-cut-off-mascot.png', 350, 176, cutOffMascot()],
   ]) {
     await save(
       name,
@@ -2101,6 +2235,7 @@ async function main() {
   );
   // A mark with gradients: its colors show nowhere as they are written.
   await svgFile('svg-canvas-gradient-mark.svg', 340, 145, gradientLinks());
+  await svgFile('svg-canvas-flame-graph.svg', 600, 166, flameGraph());
   console.log(`fixtures written to ${OUT}`);
 }
 

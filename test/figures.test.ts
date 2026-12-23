@@ -150,6 +150,79 @@ describe('findFigures', () => {
     expect(findFigures(image, DEFAULT_BG)).toBeNull();
   });
 
+  /** A box in two vivid colors, 140 by 100 at (10, 10): a figure as it is. */
+  const twoTone = (): RgbaImage => {
+    const image = canvas(160, 120);
+    paint(image, TEAL, rect(10, 10, 140, 100));
+    paint(image, GOLD, rect(60, 30, 50, 40));
+    return image;
+  };
+
+  it('is not a box with a light ground along its rim, however small the ground', () => {
+    // White paper in a corner: along the bottom and most of the left side.
+    const paper = twoTone();
+    expect(figuresAt(paper, [20, 20])).toEqual([1]);
+    paint(paper, [255, 255, 255], (x, y) => rect(10, 50, 140, 60)(x, y) && y - 50 > (x - 10) * 0.4);
+    expect(findFigures(paper, DEFAULT_BG)).toBeNull();
+    // Much less than half of it is light, so it is not the light rule.
+    let light = 0;
+    for (let y = 10; y < 110; y++)
+      for (let x = 10; x < 150; x++) if (at(paper, x, y)[0] === 255) light++;
+    expect(light / (140 * 100)).toBeLessThan(0.35);
+
+    // White around large contents, in a thin dark frame.
+    const framed = canvas(160, 120);
+    paint(framed, NAVY, rect(10, 10, 140, 100));
+    paint(framed, [255, 255, 255], rect(12, 12, 136, 96));
+    paint(framed, TEAL, rect(28, 26, 52, 68));
+    paint(framed, GOLD, rect(82, 26, 50, 68));
+    expect(findFigures(framed, DEFAULT_BG)).toBeNull();
+
+    // A pale yellow ground, darker than what counts as light by itself.
+    const pale = canvas(160, 120);
+    paint(pale, [238, 238, FIGURE.light - 4], rect(10, 10, 140, 100));
+    paint(pale, TEAL, rect(24, 24, 112, 50));
+    expect(findFigures(pale, DEFAULT_BG)).toBeNull();
+  });
+
+  it('may have a light belly that is cut off at one side: that is no ground', () => {
+    const image = twoTone();
+    paint(image, [255, 255, 255], rect(30, 72, 100, 38));
+    expect(figuresAt(image, [20, 20], [80, 100])).toEqual([1, 1]);
+    // Along a second side it is one.
+    paint(image, [255, 255, 255], rect(10, 40, 20, 70));
+    expect(findFigures(image, DEFAULT_BG)).toBeNull();
+  });
+
+  it('may have light shapes inside that do not reach the rim', () => {
+    const image = twoTone();
+    paint(image, [255, 255, 255], rect(20, 20, 120, 40));
+    expect(figuresAt(image, [12, 12], [80, 25])).toEqual([1, 1]);
+  });
+
+  it('may have a light outline like a sticker: it follows every side, but has no inside', () => {
+    for (const scale of [1, 3]) {
+      const image = canvas(160 * scale, 120 * scale);
+      const scaled = (x: number, y: number, w: number, h: number) =>
+        rect(x * scale, y * scale, w * scale, h * scale);
+      paint(image, [255, 255, 255], scaled(10, 10, 140, 100));
+      paint(image, TEAL, scaled(16, 16, 128, 88));
+      paint(image, GOLD, scaled(60, 40, 40, 30));
+      expect(figuresAt(image, [11 * scale, 11 * scale], [20 * scale, 20 * scale])).toEqual([1, 1]);
+    }
+  });
+
+  it('may sit on something light: together they are no box', () => {
+    // A bird on a white drive: the white lies along the bottom, both sides, and inside.
+    const image = canvas(160, 130);
+    paint(image, [255, 255, 255], rect(10, 60, 140, 60));
+    paint(image, TEAL, rect(30, 72, 104, 36));
+    expect(findFigures(image, DEFAULT_BG)).toBeNull();
+    paint(image, GOLD, rect(60, 10, 40, 50));
+    paint(image, TEAL, rect(66, 24, 28, 36));
+    expect(figuresAt(image, [12, 62], [62, 12])).toEqual([1, 1]);
+  });
+
   it('is one body: boxes joined by dark arrows are a diagram, however few the arrows', () => {
     const image = canvas(320, 120);
     const box = (x: number, fill: Rgb) => {
@@ -279,6 +352,95 @@ describe.each(settings)('figures on a transparent canvas (fixtures)%s', (_label,
   });
 });
 
+describe.each(settings)('light panels on a transparent canvas (fixtures)%s', (_label, options) => {
+  /** The panels are dark, as without the rule for figures, and `kept` is as it was. */
+  async function expectDarkPanels(
+    name: string,
+    grounds: [number, number][],
+    kept: [number, number][],
+  ): Promise<void> {
+    const { before, after } = await convert(name, options);
+    for (const [x, y] of grounds) {
+      expect(at(before, x, y)).toEqual([255, 255, 255, 255]);
+      expect(onDark(at(after, x, y))).toBeLessThan(1.2);
+    }
+    for (const [x, y] of kept) expect(at(after, x, y)).toEqual(at(before, x, y));
+    const { after: off } = await convert(name, { ...options, figures: false });
+    expect(after.data.equals(off.data)).toBe(true);
+  }
+
+  it('canvas-mark-on-paper.png: the paper of the mark turns dark, the orange sheet stays', () =>
+    expectDarkPanels(
+      'canvas-mark-on-paper.png',
+      [
+        [23, 146],
+        [23, 90],
+        [110, 145],
+      ],
+      [
+        [60, 40],
+        [130, 100],
+      ],
+    ));
+
+  it('canvas-framed-panels.png: all four panels turn dark, the icons stay', () =>
+    expectDarkPanels(
+      'canvas-framed-panels.png',
+      [
+        [88, 75],
+        [328, 75],
+        [180, 230],
+        [420, 230],
+      ],
+      [
+        [36, 107],
+        [272, 107],
+        [35, 237],
+        [274, 237],
+      ],
+    ));
+
+  it('canvas-cut-off-mascot.png: the animal stays to the last pixel, the signs are lightened', async () => {
+    const { before, after } = await convert('canvas-cut-off-mascot.png', options);
+    expect(changed(before, after, [68, 16, 124, 160])).toBe(0);
+    // Its belly ends at the lower edge of the picture.
+    expect(at(before, 130, 175)).toEqual([226, 237, 242, 255]);
+    // The two brackets and the plus.
+    for (const [x, y] of [
+      [23, 97],
+      [237, 97],
+      [302, 97],
+    ] as const) {
+      expect(at(before, x, y)).toEqual([0, 0, 0, 255]);
+      expect(onDark(at(after, x, y))).toBeGreaterThan(4.5);
+    }
+  });
+
+  it('svg-canvas-flame-graph.svg: the pale ground turns dark, the labels read on their frames', async () => {
+    const source = await fixtureText('svg-canvas-flame-graph.svg');
+    const result = await convertSvg(source, t, options);
+    const before = await decodeRgba(Buffer.from(source));
+    const after = await decodeRgba(Buffer.from(result.svg));
+    // Nothing but the last line shows the page: it is one piece on a canvas.
+    expect(at(before, 300, 165)[3]).toBe(0);
+    expect(at(before, 300, 160)[3]).toBe(255);
+    for (const [x, y] of [
+      [4, 4],
+      [595, 4],
+      [4, 160],
+      [595, 160],
+      [200, 130],
+    ] as const) {
+      expect(onDark(at(before, x, y))).toBeGreaterThan(12);
+      expect(onDark(at(after, x, y))).toBeLessThan(2);
+    }
+    // The title on the ground, and a label on a yellow frame.
+    expect(onDark(at(after, 300, 14))).toBeGreaterThan(10);
+    const [label, frame] = [at(after, 180, 89), at(after, 300, 89)];
+    expect(onDark(label) / onDark(frame)).toBeGreaterThan(3);
+  });
+});
+
 describe('figures on a transparent canvas: the rest', () => {
   it('canvas-connected-boxes.png: a diagram converts as before', async () => {
     const { before, after } = await convert('canvas-connected-boxes.png');
@@ -328,6 +490,11 @@ describe('figures on a transparent canvas: the rest', () => {
     expect(got).toMatchObject({ decision: 'skip', reason: 'theme-neutral' });
     expect(got.detail).toMatch(/a figure that keeps its contrast/);
     expect(got.metrics?.regions?.keptFigureShare).toBeGreaterThan(0.99);
+  });
+
+  it('converts a flame graph on a pale ground instead of taking it for a figure', async () => {
+    const got = await classifyImage(await fixture('svg-canvas-flame-graph.svg'));
+    expect(got).toMatchObject({ decision: 'convert', reason: 'light-background' });
   });
 
   it('does not count an outline that the original loses on the dark page as a loss', async () => {
