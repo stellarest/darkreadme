@@ -9,7 +9,7 @@
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
-      "tool": "0.1.2",
+      "tool": "0.1.3",
       "engine": "raster-selective-8",
       "classified": {
         "reason": "light-background",
@@ -24,7 +24,7 @@
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
-      "tool": "0.1.2",
+      "tool": "0.1.3",
       "engine": "raster-selective-8",
       "classified": {
         "reason": "light-background",
@@ -39,7 +39,7 @@
         "bg": "#0d1117",
         "fg": "#f0f6fc"
       },
-      "tool": "0.1.2",
+      "tool": "0.1.3",
       "engine": "raster-selective-8",
       "classified": {
         "reason": "dark-on-transparent",
