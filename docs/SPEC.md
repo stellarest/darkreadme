@@ -207,7 +207,9 @@ on both pages:
   and keeps its place in the order of the grays. Fainter ink (light grid
   lines, hairlines) is meant to be faint and is inverted as before. The
   transition between the two is smooth, and the rule depends on the color
-  alone, so equal colors come out equal everywhere in the image.
+  alone, so equal colors come out equal everywhere in the image. It does not
+  apply to a fill that carries dark text (the text would vanish on it), to
+  translucent ink, or where it would break the order of a color scale.
 - In an SVG the decision is made per color occurrence, from the pixels it
   paints, like the decision about kept regions. An occurrence that paints both
   ink on the canvas and ink on a panel is split per element when that is safe;
@@ -236,11 +238,21 @@ must not change at all, including whatever sits on top of it:
    - at least half of its area reads on the dark page as it is (3:1);
    - no more than 10% of its readable edges vanish there. A dark outline
      around a body that itself shows is not needed to read the figure;
-   - it is not mostly light: a light panel with content is a panel, not a
-     figure, and becomes a dark panel as before.
+   - it is not mostly light, and it is not a panel: a box-shaped piece whose
+     light ground reaches its rim (a flame graph on a pale gradient, a framed
+     white box with icons, a square cut from a light page) is a panel with
+     content and becomes a dark panel as before. The white belly of a mascot,
+     or the light shapes inside a mark, do not make it a panel;
+   - what shows of it on the dark page is one body. Boxes joined by dark
+     arrows are one connected piece too, but without the arrows they fall
+     apart: that is a diagram, and so is a box next to it in the same dark
+     tones.
 
    One letter of a word is never kept while its neighbors change. (An emblem
-   may share its color with the wordmark next to it and still be kept.)
+   may share its color with the wordmark next to it and still be kept.) A
+   figure that is mostly too dark for the dark page does not meet the second
+   condition and is recolored; lowering that share would also keep dark
+   wordmarks that have one bright part, which need the change.
 
 Rules for kept regions:
 
