@@ -239,10 +239,13 @@ must not change at all, including whatever sits on top of it:
    - no more than 10% of its readable edges vanish there. A dark outline
      around a body that itself shows is not needed to read the figure;
    - it is not mostly light, and it is not a panel: a box-shaped piece whose
-     light ground reaches its rim (a flame graph on a pale gradient, a framed
-     white box with icons, a square cut from a light page) is a panel with
-     content and becomes a dark panel as before. The white belly of a mascot,
-     or the light shapes inside a mark, do not make it a panel;
+     light ground lies along two or more of its sides and goes on inside (a
+     flame graph on a pale gradient, a framed white box with icons, a square
+     cut from a light page) is a panel with content and becomes a dark panel
+     as before. The white belly of a mascot, also when the mascot is cut off
+     below, the light shapes inside a mark, or the white outline of a sticker
+     do not make it a panel. A panel that cannot be made dark is no reason to
+     keep it as a figure: the image is then skipped as before;
    - what shows of it on the dark page is one body. Boxes joined by dark
      arrows are one connected piece too, but without the arrows they fall
      apart: that is a diagram, and so is a box next to it in the same dark
